@@ -32,6 +32,30 @@ function jsonResponse(status, obj, extraHeaders) {
   });
 }
 
+// Serve the SPA shell HTML at the requested (board) URL.
+// The assets binding answers "/" and "/index.html" with a 307 to the other
+// (html_handling), and extensionless board paths with a 307 to "/". Following
+// those redirects in the browser would lose the /4chan/:board slug, which the
+// frontend reads from location.pathname. So: fetch "/" via the binding; if it
+// still redirects, fetch its Location once; return the body with a 200.
+async function serveShell(request, url, env) {
+  if (!env.ASSETS) return jsonResponse(404, { error: 'not_found' });
+  const seen = new Set();
+  let target = new URL('/', url.origin).toString();
+  for (let hop = 0; hop < 4; hop++) {
+    if (seen.has(target)) break;
+    seen.add(target);
+    const req = new Request(target, { method: request.method, headers: request.headers });
+    const res = await env.ASSETS.fetch(req);
+    if (res.status !== 307 && res.status !== 308) return res;
+    const loc = res.headers.get('location');
+    try { await res.body?.cancel(); } catch (_) {}
+    if (!loc) break;
+    target = new URL(loc, url.origin).toString();
+  }
+  return jsonResponse(404, { error: 'not_found' });
+}
+
 async function proxyApi(request, kind, board, threadNo) {
   const cache = caches.default;
   const cacheKey = new Request(request.url, { method: 'GET' });
@@ -148,14 +172,16 @@ export default {
     if (m) return proxyMedia(request, m[1].toLowerCase(), m[2]);
 
     // SPA shell + statics via the assets binding.
+    // The assets binding 307-redirects /index.html -> / and any extensionless
+    // path that looks like a directory (incl. /4chan/pol) -> /. Intercept the
+    // board slug BEFORE delegating and serve the shell body at this URL, so
+    // the slug is preserved (frontend reads board from location.pathname).
+    if (/^\/4chan\/[a-z0-9]+\/?$/i.test(p) || p === '/index.html') {
+      return serveShell(request, url, env);
+    }
+
     if (env.ASSETS) {
-      const asset = await env.ASSETS.fetch(request);
-      if (asset.status !== 404) return asset;
-      if (/^\/4chan\/[a-z0-9]+\/?$/i.test(p)) {
-        const indexReq = new Request(new URL('/index.html', url.origin), request);
-        return env.ASSETS.fetch(indexReq);
-      }
-      return asset;
+      return env.ASSETS.fetch(request);
     }
 
     return jsonResponse(404, { error: 'not_found' });

@@ -10,7 +10,8 @@
 - **Subdomain:** `r1ch4rd` → `https://masonrychan.r1ch4rd.workers.dev`
   (confirmed live after first deploy; until then the URL is provisional)
 - **Repo:** https://github.com/dasilva333/masonrychan
-- **Last verified:** pending first Worker deploy (parity suite below)
+- **Last verified:** 2026-12-12 — `wrangler dev` parity green (shell/API/
+  media). Live `workers.dev` verification pending deploy.
 
 ---
 
@@ -130,12 +131,16 @@ binding = "ASSETS"
 run_worker_first = ["/api/*", "/media/*", "/"]
 ```
 
-- `run_worker_first` ensures `/api/*`, `/media/*` and `/` hit the Worker;
-  all other paths (including `/4chan/:board`) fall through to the assets
-  binding, which serves `index.html` for the SPA shell. Verify the
-  `/4chan/pol` → `index.html` fallback on first deploy and document the
-  exact mechanism that works (assets fallback vs. explicit Worker routing)
-  in §9 below — do not guess it in advance.
+- `run_worker_first` ensures `/api/*`, `/media/*`, `/`, `/index.html` and
+  `/4chan/*` hit the Worker; all other paths (e.g. `style.css`, `app.js`)
+  fall through to the assets binding.
+  - **Verified gotcha (2026-12-12):** the assets binding 307-redirects
+    `/index.html` → `/` and extensionless board paths (`/4chan/pol`) → `/`
+    (`html_handling`, default `auto`). Following those in the browser loses
+    the board slug. `worker.js` intercepts `/4chan/:board` and `/index.html`
+    and serves the shell body in place (`serveShell` follows the binding's
+    redirect internally, returns `200`). Do not "simplify" this back to a
+    bare `env.ASSETS.fetch()` without re-testing the slug.
 - Deploy: `wrangler deploy` (pinned to the `r1ch4rd@gmail.com` account —
   see header). Dev: `wrangler dev`.
 - Free tier is sufficient: 100k Worker requests/day; media is
@@ -173,6 +178,11 @@ Any mismatch is a migration bug to fix in `worker.js` — not a doc tweak.
   account). `worker.js` + `wrangler.toml` added; frontend untouched.
   Open items: confirm `a.4cdn.org` accepts Worker egress, confirm the
   `/4chan/:board` assets fallback mechanism, deploy + parity-verify.
+- **2026-12-12 — Local parity green (`wrangler dev` :8790).** Upstream
+  `a.4cdn.org` accepts Worker-runtime fetches; API `X-Cache MISS→HIT`
+  (Cache API, `s-maxage=10`); media `Range → 206` and abort-survival match
+  Node. Assets `html_handling` 307 gotcha found and fixed in `serveShell`
+  (see §7). Next: deploy to r1ch4rd account + live parity.
 - **Node-era crashes (context):** media proxy `fetch`→`node:https`
   (`4cac435`); JSON proxy `fetch`→`node:https` + process guard
   (`f40899b`); poll cadence 12s/30s→60s/5m (`69543eb`). Full history in
