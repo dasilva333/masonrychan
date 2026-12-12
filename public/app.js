@@ -6,7 +6,7 @@
  *  - same 34px telemetry bar, icon sorts, density toggle, thread drawer (preview-only)
  *  - fake CATALOG_DATA / SVG thumbs / simulate-poll REPLACED with live data:
  *      catalog.json via /api proxy  -> cards + stats (created/bumped windows, totals, peak velocity)
- *      threads.json polled ~12s     -> diff; catalog refetched only on change
+ *      threads.json polled (60s high / 5m med) -> diff; catalog refetched only on change
  *  - board popover: mockup's 5 boards, wired to real /4chan/{board} routes
  *  - top-left button: present, drawer intentionally unbuilt (future Favorites)
  *
@@ -25,8 +25,8 @@ const BOARDS = [
 ];
 const WINMAP = { '15m': 900, '30m': 1800, '1h': 3600 };
 const POLL_MODES = [
-  { id: 'high', label: 'Poll: High (12s)', secs: 12, cls: 'poll-high' },
-  { id: 'med',  label: 'Poll: Med (30s)',  secs: 30, cls: 'poll-med' },
+  { id: 'high', label: 'Poll: High (60s)', secs: 60, cls: 'poll-high' },
+  { id: 'med',  label: 'Poll: Med (5m)',   secs: 300, cls: 'poll-med' },
   { id: 'off',  label: 'Poll: Off',        secs: 0,  cls: 'poll-off' },
 ];
 const PREFS_KEY = 'cm:prefs:v1';

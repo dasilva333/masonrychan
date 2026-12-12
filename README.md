@@ -40,7 +40,7 @@ live board threads (`/pol/` first, then any board).
   - *Right (nameless icon buttons, hover-title only):* search `[/]` · sorts
     (bump · velocity · replies · images · newest) · density toggle
     (ultra ↔ hyper) · **Show Seen / Hide Seen** (eye) · poll cycler
-    (green 12s → orange 30s → red Off).
+    (green 60s → orange 5m → red Off).
 - **Masonry grid** — CSS multi-column layout, 5px gaps, two densities
   (ultra up to 7 cols, hyper up to 9 cols), natural-aspect thumbnails from
   `t.4cdn.org`. Each card shows: `#no`, OP age, time-since-last-bump,
@@ -121,7 +121,7 @@ Stdlib `node:http` only — no Express, no deps.
 Vue 3 via CDN (`vue.global.prod.js`), **no build step**.
 
 - **Data:** `catalog.json` → grid + stats; `threads.json` polled at the
-  selected interval (12s high / 30s med / off). A
+  selected interval (60s high / 5m med / off). A
   `no:last_modified:replies` stamp diff gates catalog refetches — poll
   is cheap, catalog only reloads on change.
 - **Stats:** bumped ≤15m/30m/1h via `last_modified`, OPs created ≤1h via
