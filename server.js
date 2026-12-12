@@ -1,6 +1,6 @@
 'use strict';
 /**
- * 4chan-masonry server — zero dependencies (Node >= 18 stdlib only).
+ * masonrychan server — zero dependencies (Node >= 18 stdlib only).
  *
  * Serves the static Vue frontend and proxies a.4cdn.org with:
  *  - server-side cache + If-Modified-Since revalidation (304 friendly)
@@ -14,19 +14,25 @@
  *  GET /api/4chan/:board/threads.json
  *  GET /api/4chan/:board/thread/:no.json   (available for later; v1 UI is preview-only)
  *  GET /style.css, /app.js    -> static files from public/
+ *
+ * Media is streamed with node:https (HTTP/1.1) rather than fetch/undici:
+ * i.4cdn.org negotiates HTTP/2 with fetch, and an aborted video/image
+ * resets the h2 stream, which undici surfaces as an uncaught 'error'
+ * event on the web ReadableStream — killing the whole process. The
+ * https.request path handles client aborts as ordinary stream errors.
  */
 const http = require('node:http');
+const https = require('node:https');
 const fs = require('node:fs');
 const path = require('node:path');
 const { URL } = require('node:url');
-const { Readable } = require('node:stream');
 
 const PORT = Number(process.env.PORT || 8789);
 const HOST = process.env.HOST || '0.0.0.0';
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const UPSTREAM = 'https://a.4cdn.org';
 const TTL_MS = 10000; // never re-hammer upstream more than once per 10s per resource
-const UA = '4chan-masonry/0.1 (local dev; viewers: catalog pol/g/biz/v/a)';
+const UA = 'masonrychan/0.1 (local dev; viewers: catalog pol/g/biz/v/a)';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -76,6 +82,8 @@ async function fetchUpstream(kind, board, threadNo) {
     return { status: 200, body: hit.body, cached: true };
   }
   if (!res.ok) {
+    // Upstream hiccup with a cached copy: serve stale rather than blanking the UI.
+    if (hit) return { status: 200, body: hit.body, cached: true, stale: true };
     return { status: res.status, body: Buffer.from(JSON.stringify({ error: 'upstream_' + res.status })) };
   }
   const body = Buffer.from(await res.arrayBuffer());
@@ -142,34 +150,34 @@ async function proxy(res, kind, board, threadNo) {
   });
 }
 
-async function proxyMedia(req, res, board, file) {
-  const url = `https://i.4cdn.org/${board}/${file}`;
+function proxyMedia(req, res, board, file) {
   const headers = { 'User-Agent': UA };
   if (req.headers.range) headers['Range'] = req.headers.range;
-  let upstream;
-  try {
-    upstream = await fetch(url, { headers });
-  } catch (e) {
-    return sendJson(res, 502, { error: 'media_upstream_unreachable' });
-  }
-  const outHeaders = { 'Cache-Control': 'public, max-age=86400' };
-  for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
-    const v = upstream.headers.get(h);
-    if (v) outHeaders[h] = v;
-  }
-  res.on('error', () => {});
-  res.writeHead(upstream.status, outHeaders);
-  if (req.method === 'HEAD' || !upstream.body) return res.end();
-  try {
-    const nodeStream = Readable.fromWeb(upstream.body);
-    nodeStream.on('error', () => { try { res.destroy(); } catch (_) {} });
-    res.on('close', () => { try { nodeStream.destroy(); } catch (_) {} });
-    nodeStream.pipe(res);
-  } catch (e) {
-    if (!res.writableEnded && !res.destroyed) { try { res.end(); } catch (_) {} }
-  }
+  const upReq = https.request(
+    { host: 'i.4cdn.org', path: `/${board}/${file}`, method: req.method === 'HEAD' ? 'HEAD' : 'GET', headers },
+    (upRes) => {
+      const outHeaders = { 'Cache-Control': 'public, max-age=86400' };
+      for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
+        const v = upRes.headers[h];
+        if (v) outHeaders[h] = v;
+      }
+      res.writeHead(upRes.statusCode || 502, outHeaders);
+      if (req.method === 'HEAD') { upRes.resume(); return res.end(); }
+      // Client abort (navigating away, closing modal, seeking) is routine
+      // for video — tear both sides down, never let it bubble as uncaught.
+      upRes.on('error', () => { try { res.destroy(); } catch (_) {} });
+      res.on('error', () => { try { upReq.destroy(); } catch (_) {} });
+      res.on('close', () => { try { upReq.destroy(); } catch (_) {} });
+      upRes.pipe(res);
+    }
+  );
+  upReq.on('error', () => {
+    if (!res.headersSent && !res.writableEnded) sendJson(res, 502, { error: 'media_upstream_unreachable' });
+    else if (!res.writableEnded) { try { res.destroy(); } catch (_) {} }
+  });
+  upReq.end();
 }
 
 server.listen(PORT, HOST, () => {
-  console.log(`4chan-masonry listening on http://${HOST}:${PORT}  ->  http://localhost:${PORT}/4chan/pol`);
+  console.log(`masonrychan listening on http://${HOST}:${PORT}  ->  http://localhost:${PORT}/4chan/pol`);
 });

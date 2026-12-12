@@ -1,6 +1,6 @@
 'use strict';
 /**
- * 4chan-masonry frontend — Vue 3 (CDN, no build step).
+ * masonrychan frontend — Vue 3 (CDN, no build step).
  *
  * Ported from anychan_ultra_dense_masonry_catalog_redesign.html:
  *  - same 34px telemetry bar, icon sorts, density toggle, thread drawer (preview-only)
@@ -340,7 +340,6 @@ createApp({
       showBoards.value = false;
     }
     function onPopClick(e) { e.stopPropagation(); }
-    function toggleHistory() { showHistory.value = !showHistory.value; }
     function openHistory(h) {
       const live = threads.value.find(t => t.no === h.no);
       if (live) { showHistory.value = false; openThread(live); }

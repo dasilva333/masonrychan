@@ -1,10 +1,8 @@
 # Roadmap — masonrychan
 
-> Working title candidates: **masonrychan** ⭐ (frontrunner) · couchchan ·
-> chanwall · gridchan · densechan · basedchan · kekchan · polchan ·
-> boardchan · tvchan
-> Fixed on the `-chan` suffix (the whole family of imageboards). Final pick
-> gates the GitHub repo name — decide before pushing.
+> **Name: `masonrychan`** ✅ decided and published to
+> [github.com/dasilva333/masonrychan](https://github.com/dasilva333/masonrychan).
+> Fixed on the `-chan` suffix (the whole family of imageboards).
 >
 > **Naming rule:** name after the invariant, not the surface/board/slang.
 > Masonry grid is the keystone design that survives every surface (desktop,
@@ -13,8 +11,11 @@
 > names one board, `basedchan`/`kekchan` name a meme of the moment —
 > all of those can change; the masonry wall won't. GitHub repo renames are
 > also free/redirected, so this pick is reversible.
+>
+> Runner-ups considered: couchchan · chanwall · gridchan · densechan ·
+> basedchan · kekchan · polchan · boardchan · tvchan · reactchan.
 
-## Where we are (v0.1, committed locally)
+## Where we are (v0.1, published)
 
 - Zero-dep Node server (`server.js`) + Vue 3 CDN frontend (`public/`), no build.
 - Live masonry catalog (`/4chan/{board}`), telemetry bar, thread modal,
@@ -26,12 +27,15 @@
 
 ## Phase 1 — Name & publish (immediate)
 
-- [x] Pick the name (shortlist above; `couchchan` is the current favorite —
-      lean-back/TV origin story, board-agnostic, no framework in the name).
-- [ ] Create the GitHub repo under that name; add remote; push `main`.
-- [ ] Rename `README.md` title + `package.json` name to match (folder can stay
-      `4chan-masonry/` locally, or rename to match for sanity).
+- [x] Pick the name: **masonrychan** — invariant (masonry grid) over surface
+      (`couchchan`) or board (`polchan`); Freemason double-meaning on /pol/.
+- [x] Create the GitHub repo under that name; add remote; push `main`.
+      → https://github.com/dasilva333/masonrychan
+- [x] Rename `README.md` title + `package.json` name to match (local folder
+      stays `4chan-masonry/` for now; rename anytime, GitHub is unaffected).
 - [ ] No GitHub Pages yet — repo is code hosting only until Phase 2 lands.
+      (GitHub Pages alone cannot work: there is no backend to proxy CORS
+      from, see Phase 2.)
 
 ## Phase 2 — Cloudflare backend (unlocks real hosting)
 
@@ -75,8 +79,9 @@ Constraints (webOS 5 / Chrome 79 — see repo `AGENTS.md`):
 - Test on the LG CX hardware early; desktop-Chrome-clean ≠ TV-clean.
 - Package as `.ipk`; `handlesRelaunch: false` + explicit
   `webOSRelaunch` listener per repo rules. (Name for this variant:
-  `webos-chan` is free as a *package/repo* name even if the main app is
-  `couchchan`.)
+  `webos-chan` is free as a *package/repo* name even though the main app is
+  `masonrychan`, and the webOS package would talk to the LAN Node proxy or
+  the Phase 2 Worker — it does **not** host its own backend.)
 
 ## Phase 4 — Feature backlog
 

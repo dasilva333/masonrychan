@@ -8,9 +8,20 @@ step. Deliberately kept off the Anychan/React/webpack stack: the design is a
 purer, denser catalog than anything in that codebase, and a vanilla+Vue shell
 carries cleanly to desktop, phone-web, and (later) a packaged TV app.
 
-> **Status:** working local prototype. Runs on this Mac, on your LAN phone,
-> and — via a temporary Cloudflare quick tunnel — externally. Not deployed
-> anywhere permanently; TV/webOS packaging is a later phase.
+> **Status:** working local prototype, published at
+> [github.com/dasilva333/masonrychan](https://github.com/dasilva333/masonrychan).
+> Runs on this Mac, on your LAN phone, and — via a temporary Cloudflare
+> quick tunnel — externally. Not deployed permanently yet (see ROADMAP.md);
+> TV/webOS packaging is a later phase.
+>
+> [!IMPORTANT]
+> **There IS a backend, and it's load-bearing.** The frontend cannot talk
+> to 4chan directly from any non-`boards.4chan.org` origin: `a.4cdn.org`
+> only CORS-allows `boards.4chan.org`, and `i.4cdn.org` media is similarly
+> restricted. `server.js` proxies both same-origin. So this is **not**
+> GitHub-Pages-ready as-is — Pages alone would give you a blank grid.
+> Phase 2 in [ROADMAP.md](ROADMAP.md) replaces the Node proxy with a
+> Cloudflare Worker, at which point static hosting (Pages/GitHub) works.
 
 ---
 
@@ -61,7 +72,7 @@ live board threads (`/pol/` first, then any board).
 Requires Node ≥ 18 (stdlib only — no `npm install` needed).
 
 ```bash
-cd 4chan-masonry
+cd 4chan-masonry   # local folder name; GitHub repo is masonrychan
 npm start            # or: node server.js
 # open: http://localhost:8789/4chan/pol
 ```
@@ -138,10 +149,11 @@ Vue 3 via CDN (`vue.global.prod.js`), **no build step**.
 ## Files
 
 ```
-4chan-masonry/
+4chan-masonry/                (local folder; repo: masonrychan)
 ├── server.js            zero-dep Node stdlib server (static + proxies)
 ├── package.json         { "start": "node server.js" }, no dependencies
 ├── README.md            this file
+├── ROADMAP.md           name rationale + Cloudflare/webOS phases
 └── public/
     ├── index.html       shell — Vue 3 CDN, fonts, ?v=N cache busting
     ├── app.js           telemetry bar, masonry, modal, history, seen filter
