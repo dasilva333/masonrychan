@@ -1,1 +1,13 @@
-{"name":"4chan-masonry","version":"0.1.0","private":true,"type":"commonjs","description":"Ultra-dense masonry 4chan catalog — zero-dependency server + Vue 3 frontend","scripts":{"start":"node server.js"},"engines":{"node":">=18"}}
+{
+  "name": "masonrychan",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "description": "Ultra-dense masonry 4chan catalog \u2014 zero-dependency server + Vue 3 frontend",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

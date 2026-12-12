@@ -338,9 +338,10 @@ img { display: block; }
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
 }
 .headline-strip h2 {
-  font-size: 14px; font-weight: 700; color: #fff; line-height: 1.3;
+  font-size: 16px; font-weight: 400; color: #fff; line-height: 1.3;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.headline-strip h2 { letter-spacing: 0; }
 .scroll-cue { font-size: 10px; color: #8b92a1; white-space: nowrap; flex: none; }
 .sheet-discussion { padding: 14px; max-width: 960px; margin: 0 auto; font-size: 12.5px; }
 .sheet-discussion > * + * { margin-top: 12px; }

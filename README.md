@@ -1,4 +1,4 @@
-# 4chan-masonry
+# masonrychan
 
 Ultra-dense masonry catalog client for 4chan.
 

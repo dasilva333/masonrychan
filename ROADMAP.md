@@ -1,0 +1,92 @@
+# Roadmap — masonrychan
+
+> Working title candidates: **masonrychan** ⭐ (frontrunner) · couchchan ·
+> chanwall · gridchan · densechan · basedchan · kekchan · polchan ·
+> boardchan · tvchan
+> Fixed on the `-chan` suffix (the whole family of imageboards). Final pick
+> gates the GitHub repo name — decide before pushing.
+>
+> **Naming rule:** name after the invariant, not the surface/board/slang.
+> Masonry grid is the keystone design that survives every surface (desktop,
+> phone, TV) — and `masonrychan` carries the Freemasons double-meaning
+> `/pol/` will appreciate. `couchchan`/`tvchan` name a device, `polchan`
+> names one board, `basedchan`/`kekchan` name a meme of the moment —
+> all of those can change; the masonry wall won't. GitHub repo renames are
+> also free/redirected, so this pick is reversible.
+
+## Where we are (v0.1, committed locally)
+
+- Zero-dep Node server (`server.js`) + Vue 3 CDN frontend (`public/`), no build.
+- Live masonry catalog (`/4chan/{board}`), telemetry bar, thread modal,
+  Viewed History (300 cap), Show/Hide Seen, persisted prefs.
+- **Backend is load-bearing:** it proxies `a.4cdn.org` JSON (CORS only
+  allows `boards.4chan.org`) and `i.4cdn.org` media (same-origin +
+  Range/seeking). The frontend alone cannot talk to 4chan from any other
+  origin — this is why GitHub Pages *by itself* will not work (see Phase 2).
+
+## Phase 1 — Name & publish (immediate)
+
+- [x] Pick the name (shortlist above; `couchchan` is the current favorite —
+      lean-back/TV origin story, board-agnostic, no framework in the name).
+- [ ] Create the GitHub repo under that name; add remote; push `main`.
+- [ ] Rename `README.md` title + `package.json` name to match (folder can stay
+      `4chan-masonry/` locally, or rename to match for sanity).
+- [ ] No GitHub Pages yet — repo is code hosting only until Phase 2 lands.
+
+## Phase 2 — Cloudflare backend (unlocks real hosting)
+
+Goal: replace the Node proxy with a Cloudflare Worker so the static
+frontend can live anywhere (GitHub Pages, Cloudflare Pages, anywhere).
+
+- Worker routes mirroring `server.js`:
+  - `GET /api/4chan/:board/catalog.json` · `threads.json` · `thread/:no.json`
+  - `GET /media/4chan/:board/:file` (Range passthrough for video)
+  - Edge cache TTL ~10s + `If-Modified-Since` revalidation; respect the
+    1 req/s upstream rule (cache absorbs cross-user traffic).
+- Frontend: make the API/media base configurable (`window.API_BASE` or a
+  build-time constant) instead of same-origin relative paths, defaulting
+  to the Worker URL.
+- Options:
+  - **GitHub Pages (static) + Worker (backend)** — two deploys, free both.
+  - **Cloudflare Pages + Functions** — one deploy, frontend + backend together.
+- Once live: `https://<name>.pages.dev/4chan/pol` (or GH Pages URL) works
+  from anywhere with no Mac/tunnel required.
+
+## Phase 3 — webOS TV app ("webos-chan", future variant)
+
+Packaged webOS app reusing this frontend; talks to the LAN proxy
+(same pattern as Music Radar) or the Cloudflare backend.
+
+Interaction model (the whole point):
+
+- **Yellow focus ring** on the first post at launch; D-pad moves it.
+- **Spatial navigation** across the masonry grid — geometry-based nearest
+  neighbour (CSS columns are column-major; plain tab order won't cut it).
+- **OK** opens the focused thread modal.
+- **Up/Down** scrolls the modal/page; **Back** returns to the grid
+  (preserving grid scroll + focus position).
+- Left/Right at grid edges wraps or hits the header controls; header
+  reachable by scrolling up / dedicated key.
+
+Constraints (webOS 5 / Chrome 79 — see repo `AGENTS.md`):
+
+- No `inset`, no flexbox `gap`, no `aspect-ratio`, no `:has()`, no
+  `100dvh`, no JS newer than Chrome 79 in shipped code.
+- Test on the LG CX hardware early; desktop-Chrome-clean ≠ TV-clean.
+- Package as `.ipk`; `handlesRelaunch: false` + explicit
+  `webOSRelaunch` listener per repo rules. (Name for this variant:
+  `webos-chan` is free as a *package/repo* name even if the main app is
+  `couchchan`.)
+
+## Phase 4 — Feature backlog
+
+- [ ] Full-thread fetch in modal (`thread/:no.json` already proxied
+      server-side; modal currently shows catalog preview only).
+- [ ] Exact post velocity — `Δreplies` diffing across `threads.json`
+      polls for true "posts in last 15m/30m/1h" (bar is bumped-counts today).
+- [ ] Posting / replying (read-only so far; needs captcha handling on 4chan side).
+- [ ] Favorites/Saved drawer — the top-left button's original destiny;
+      Viewed History currently lives there.
+- [ ] Board list from `boards.json` instead of the hardcoded 5-board pill.
+- [ ] History/prefs sync across devices (today: per-browser localStorage).
+- [ ] Named Cloudflare tunnel + custom domain to retire the quick tunnel.
