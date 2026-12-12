@@ -37,24 +37,25 @@
       (GitHub Pages alone cannot work: there is no backend to proxy CORS
       from, see Phase 2.)
 
-## Phase 2 — Cloudflare backend (unlocks real hosting)
+## Phase 2 — Cloudflare backend (unlocks real hosting) ✅ DONE 2026-12-12
 
 Goal: replace the Node proxy with a Cloudflare Worker so the static
 frontend can live anywhere (GitHub Pages, Cloudflare Pages, anywhere).
 
-- Worker routes mirroring `server.js`:
+- [x] Single Worker + Static Assets (`worker.js` + `wrangler.toml`) on the
+      **r1ch4rd** account — https://masonrychan.r1ch4rd.workers.dev
+      (full contract + parity suite: `ARCHITECTURE.md`).
+- [x] Worker routes mirroring `server.js`:
   - `GET /api/4chan/:board/catalog.json` · `threads.json` · `thread/:no.json`
   - `GET /media/4chan/:board/:file` (Range passthrough for video)
-  - Edge cache TTL ~10s + `If-Modified-Since` revalidation; respect the
-    1 req/s upstream rule (cache absorbs cross-user traffic).
-- Frontend: make the API/media base configurable (`window.API_BASE` or a
-  build-time constant) instead of same-origin relative paths, defaulting
-  to the Worker URL.
-- Options:
-  - **GitHub Pages (static) + Worker (backend)** — two deploys, free both.
-  - **Cloudflare Pages + Functions** — one deploy, frontend + backend together.
-- Once live: `https://<name>.pages.dev/4chan/pol` (or GH Pages URL) works
-  from anywhere with no Mac/tunnel required.
+  - Edge cache TTL ~10s + `If-Modified-Since` revalidation; per-colo Cache
+    API absorbs cross-user traffic (no global throttle possible stateless).
+- [x] Frontend unchanged — same-origin paths work on both backends; no
+      `API_BASE` indirection needed with the single-deploy shape.
+- [x] Live parity verified: shell, API (MISS→HIT), media Range 206/abort.
+      (First live deploy hit an `a.4cdn.org` 403 on JSON; Option C probes
+      fixed it — see ARCHITECTURE.md §8a. Options A/B retired.)
+- Node `server.js` retained as local/LAN dev fallback only.
 
 ## Phase 3 — webOS TV app ("webos-chan", future variant)
 

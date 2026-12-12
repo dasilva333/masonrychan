@@ -18,7 +18,7 @@
  *
  * Deploy account is pinned: r1ch4rd@gmail.com only. See ARCHITECTURE.md.
  */
-const UA = 'masonrychan/0.1 (workers.dev; viewers: catalog pol/g/biz/v/a)';
+const UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 masonrychan/0.1';
 const API_TTL = 10; // seconds, matches Node TTL_MS
 
 const BOARD_RE = /^[a-z0-9]+$/i;
@@ -57,8 +57,11 @@ async function serveShell(request, url, env) {
 }
 
 async function proxyApi(request, kind, board, threadNo) {
+  const url = new URL(request.url);
   const cache = caches.default;
-  const cacheKey = new Request(request.url, { method: 'GET' });
+  // Normalised cache key (origin + pathname, no query): probe query strings
+  // must never fragment or poison the shared API cache.
+  const cacheKey = new Request(url.origin + url.pathname, { method: 'GET' });
   const hit = await cache.match(cacheKey);
   if (hit) {
     const fetchedAt = Number(hit.headers.get('x-masonry-fetched-at') || 0);
@@ -72,13 +75,25 @@ async function proxyApi(request, kind, board, threadNo) {
   const upPath = kind === 'thread'
     ? `/${board}/thread/${threadNo}.json`
     : `/${board}/${kind}.json`;
-  const headers = { 'User-Agent': UA, 'Accept': 'application/json' };
+  // Browser-like header set kept from the Option C probes (2026-12-12):
+  // live a.4cdn.org returned 403 with the bare UA and 200 with this set.
+  // Redirects are handled manually (below) so fetch() never follows a
+  // 4cdn redirect into a different cache/colo behaviour.
+  const headers = {
+    'User-Agent': UA,
+    'Accept': 'application/json, text/plain, */*',
+    'Accept-Language': 'en-US,en;q=0.9',
+    'Referer': 'https://boards.4chan.org/',
+    'Sec-Fetch-Site': 'same-origin',
+    'Sec-Fetch-Mode': 'cors',
+    'Sec-Fetch-Dest': 'empty',
+  };
   const lastModified = hit ? hit.headers.get('x-masonry-last-modified') : null;
   if (lastModified) headers['If-Modified-Since'] = lastModified;
 
   let upstream;
   try {
-    upstream = await fetch(`https://a.4cdn.org${upPath}`, { headers, redirect: 'follow' });
+    upstream = await fetch(`https://a.4cdn.org${upPath}`, { headers, redirect: 'manual', cf: { cacheEverything: false } });
   } catch (e) {
     if (hit) {
       const staleHeaders = new Headers(hit.headers);
@@ -100,6 +115,10 @@ async function proxyApi(request, kind, board, threadNo) {
     // cache.put returns a promise; awaiting is safe (small JSON body).
     await cache.put(cacheKey, store).catch(() => {});
     return refreshed;
+  }
+
+  if (upstream.status >= 300 && upstream.status < 400) {
+    return jsonResponse(502, { error: 'upstream_redirect', status: upstream.status, location: upstream.headers.get('location') }, { 'X-Cache': 'MISS' });
   }
 
   if (!upstream.ok) {

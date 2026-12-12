@@ -10,9 +10,8 @@
 - **Subdomain:** `r1ch4rd` → `https://masonrychan.r1ch4rd.workers.dev`
   (confirmed live after first deploy; until then the URL is provisional)
 - **Repo:** https://github.com/dasilva333/masonrychan
-- **Last verified:** 2026-12-12 — `wrangler dev` parity green (shell/API/
-  media). Live deploy verified for shell + media; live JSON proxy blocked
-  upstream (see §8a) — API fix pending architecture decision.
+- **Last verified:** 2026-12-12 — live `workers.dev` full parity green
+  (shell/API/media, cache HITs) after Option C probe fix (see §8a).
 
 ---
 
@@ -172,27 +171,31 @@ curl -s $BASE/app.js | grep 'Poll: High'                                  # 60s 
 
 Any mismatch is a migration bug to fix in `worker.js` — not a doc tweak.
 
-### 8a. Known live blocker: `a.4cdn.org` 403s Worker egress (2026-12-12)
+### 8a. Live `a.4cdn.org` 403 — diagnosed & fixed via Option C (2026-12-12)
 
-Live `https://masonrychan.r1ch4rd.workers.dev` parity (version
-`9177f915`): shell `200`, media proxy `200`, but **all** JSON boards
-(`pol/g/biz/v/a` catalog + threads) return `{"error":"upstream_403"}`.
-`wrangler dev` (local runtime, home-IP egress) passes the same requests
-with `200`, and direct `curl` from this Mac gets `200` for any UA
-(including empty). A deployed browser-UA variant also got `403`, so this
-is **not** a UA-string problem — 4chan's Cloudflare is rejecting
-Cloudflare-Worker egress (IP/TLS fingerprint) on `a.4cdn.org`.
-`i.4cdn.org` media is **not** blocked.
+First live deploy (`9177f915`): shell/media `200`, but all JSON boards
+returned `{"error":"upstream_403"}` while `wrangler dev` (home-IP egress)
+and direct `curl` got `200`. A bare browser-UA variant also `403`'d.
 
-| Option | What | Trade-off |
-| :--- | :--- | :--- |
-| **A (recommended interim)** | Worker serves shell+media; frontend API base points at the Mac Node proxy behind the quick tunnel | Works today; Mac + tunnel must stay up; URL churns on tunnel restart |
-| B | Self-host JSON fetch on a non-Cloudflare host (VPS/HF/etc.), Worker proxies to it | Always-on; new host to run/secure |
-| C | Keep probing CF fetch tweaks (headers/colo) | Low odds; evidence says egress-blocked, not header-blocked |
+Owner chose **Option C** (probe CF fetch tweaks). Probe deploy
+(`0d350b72`) added: browser-like header set (`Accept-Language`,
+`Referer: boards.4chan.org`, `Sec-Fetch-*`), `redirect: 'manual'` with
+explicit 3xx handling, `cf.cacheEverything: false`, and a normalised
+cache key (origin+pathname). Result: **all variants `200`** — including
+`minimal` (headers stripped back down) — with real JSON, `X-Cache
+MISS→HIT`, all five boards `200`, media `Range 206`. Because even the
+minimal variant passes, the original `403` was most likely a poisoned
+Cache API entry and/or redirect-follow interaction, **not** a hard
+Worker-egress IP block. (`i.4cdn.org` media was never blocked.)
 
-Decision pending from owner. Node `server.js` on `:8789` + tunnel remain
-the working JSON path until one is picked. Do not mark Phase 2 complete
-until live API parity (§8) passes.
+Kept permanently: the fuller header set, manual redirects, normalised
+cache key. Removed after verification: `?_probe=` variants + `diag`
+endpoint (diagnostic scaffolding must not ship). If `403` ever recurs,
+re-add `diag` temporarily rather than guessing — and check cache keys
+first.
+
+Options A (Mac/tunnel API) and B (non-CF host) are **not needed** and are
+retired. Node `:8789` + tunnel remain as local/LAN fallback only.
 
 ## 9. Migration log
 
@@ -210,7 +213,12 @@ until live API parity (§8) passes.
   versions `a6852c31` → UA test `e71df288` → reverted `9177f915`).
   Live shell/media `200`; live JSON `403` on all boards (see §8a).
   Browser-UA variant did not help — egress fingerprint block, not UA.
-  Awaiting owner decision on Option A/B/C before calling Phase 2 done.
+- **2026-12-12 — Option C probe fixed live JSON** (owner decision).
+  Probe deploy `0d350b72`: fuller headers + manual redirects + normalised
+  cache key → all boards `200`, `MISS→HIT`, media `206`. Minimal-header
+  variant also passed, pointing at cache-poisoning/redirect handling
+  rather than a hard egress block. Probe scaffolding then removed and
+  the hardened fetch kept. **Phase 2 live parity (§8) green.**
 - **Node-era crashes (context):** media proxy `fetch`→`node:https`
   (`4cac435`); JSON proxy `fetch`→`node:https` + process guard
   (`f40899b`); poll cadence 12s/30s→60s/5m (`69543eb`). Full history in
