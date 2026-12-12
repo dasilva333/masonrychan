@@ -1,0 +1,14 @@
+# masonrychan — Cloudflare Worker + Static Assets
+# Deploy account PIN: r1ch4rd@gmail.com (be20bd1c779b9eb5ea7127d80081c2d5) ONLY.
+# Never deploy this to a client account. Verify: wrangler whoami
+# See ARCHITECTURE.md before changing routes, caching, or account settings.
+name = "masonrychan"
+main = "worker.js"
+compatibility_date = "2024-11-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+# API/media and the root redirect are owned by worker.js; everything else
+# (index shell, /4chan/:board, style.css, app.js) is served from public/.
+run_worker_first = ["/api/*", "/media/*", "/"]

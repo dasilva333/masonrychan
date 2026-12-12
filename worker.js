@@ -1,0 +1,163 @@
+/**
+ * masonrychan — Cloudflare Worker backend (Phase 2).
+ *
+ * Single Worker + Static Assets: this handler owns /api/*, /media/* and /
+ * (see wrangler.toml `run_worker_first`); every other path is served from
+ * the public/ assets binding, including the /4chan/:board SPA shell.
+ *
+ * Mirrors server.js (Node) behaviour:
+ *  - API proxy to a.4cdn.org with 10s edge cache, If-Modified-Since
+ *    revalidation and stale-on-error fallback (Cache API = the Node
+ *    in-memory Map; Workers have no shared memory / global throttle,
+ *    and per-colo caching + the client's 60s/5m poll cadence keeps
+ *    upstream load inside 4chan's ~1 req/s rule).
+ *  - Media stream-through proxy to i.4cdn.org with Range passthrough
+ *    (video seeking). Never buffered.
+ *  - Strict route regexes; upstream hostnames are hardcoded, never taken
+ *    from request input — this must not become an open proxy.
+ *
+ * Deploy account is pinned: r1ch4rd@gmail.com only. See ARCHITECTURE.md.
+ */
+const UA = 'masonrychan/0.1 (workers.dev; viewers: catalog pol/g/biz/v/a)';
+const API_TTL = 10; // seconds, matches Node TTL_MS
+
+const BOARD_RE = /^[a-z0-9]+$/i;
+const THREAD_RE = /^\d+$/;
+const MEDIA_RE = /^(\d+)\.([a-z0-9]+)$/i;
+
+function jsonResponse(status, obj, extraHeaders) {
+  return new Response(JSON.stringify(obj), {
+    status,
+    headers: { 'Content-Type': 'application/json', ...(extraHeaders || {}) },
+  });
+}
+
+async function proxyApi(request, kind, board, threadNo) {
+  const cache = caches.default;
+  const cacheKey = new Request(request.url, { method: 'GET' });
+  const hit = await cache.match(cacheKey);
+  if (hit) {
+    const fetchedAt = Number(hit.headers.get('x-masonry-fetched-at') || 0);
+    if (Date.now() - fetchedAt < API_TTL * 1000) {
+      const headers = new Headers(hit.headers);
+      headers.set('X-Cache', 'HIT');
+      return new Response(hit.body, { status: 200, headers });
+    }
+  }
+
+  const upPath = kind === 'thread'
+    ? `/${board}/thread/${threadNo}.json`
+    : `/${board}/${kind}.json`;
+  const headers = { 'User-Agent': UA, 'Accept': 'application/json' };
+  const lastModified = hit ? hit.headers.get('x-masonry-last-modified') : null;
+  if (lastModified) headers['If-Modified-Since'] = lastModified;
+
+  let upstream;
+  try {
+    upstream = await fetch(`https://a.4cdn.org${upPath}`, { headers, redirect: 'follow' });
+  } catch (e) {
+    if (hit) {
+      const staleHeaders = new Headers(hit.headers);
+      staleHeaders.set('X-Cache', 'STALE');
+      return new Response(hit.body, { status: 200, headers: staleHeaders });
+    }
+    return jsonResponse(502, { error: 'upstream_unreachable' }, { 'X-Cache': 'MISS' });
+  }
+
+  if (upstream.status === 304 && hit) {
+    const headers = new Headers(hit.headers);
+    headers.set('x-masonry-fetched-at', String(Date.now()));
+    headers.set('X-Cache', 'HIT');
+    const refreshed = new Response(hit.body, { status: 200, headers });
+    // Fire-and-forget cache refresh; clone so the returned body is intact.
+    const store = refreshed.clone();
+    store.headers.set('Cache-Control', `public, s-maxage=${API_TTL}`);
+    // ctx.waitUntil is unavailable in this handler signature scope chain —
+    // cache.put returns a promise; awaiting is safe (small JSON body).
+    await cache.put(cacheKey, store).catch(() => {});
+    return refreshed;
+  }
+
+  if (!upstream.ok) {
+    if (hit) {
+      const staleHeaders = new Headers(hit.headers);
+      staleHeaders.set('X-Cache', 'STALE');
+      return new Response(hit.body, { status: 200, headers: staleHeaders });
+    }
+    return jsonResponse(upstream.status, { error: 'upstream_' + upstream.status }, { 'X-Cache': 'MISS' });
+  }
+
+  const body = await upstream.arrayBuffer();
+  const lm = upstream.headers.get('last-modified');
+  const respHeaders = {
+    'Content-Type': 'application/json',
+    'Cache-Control': `public, s-maxage=${API_TTL}`,
+    'X-Cache': 'MISS',
+    'x-masonry-fetched-at': String(Date.now()),
+  };
+  if (lm) respHeaders['x-masonry-last-modified'] = lm;
+  const response = new Response(body, { status: 200, headers: respHeaders });
+  await cache.put(cacheKey, response.clone()).catch(() => {});
+  return response;
+}
+
+async function proxyMedia(request, board, file) {
+  const headers = { 'User-Agent': UA };
+  const range = request.headers.get('range');
+  if (range) headers['Range'] = range;
+  let upstream;
+  try {
+    upstream = await fetch(`https://i.4cdn.org/${board}/${file}`, {
+      method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+      headers,
+      redirect: 'follow',
+    });
+  } catch (e) {
+    return jsonResponse(502, { error: 'media_upstream_unreachable' });
+  }
+  const out = new Headers();
+  out.set('Cache-Control', 'public, max-age=86400');
+  for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag', 'last-modified']) {
+    const v = upstream.headers.get(h);
+    if (v) out.set(h, v);
+  }
+  // Stream-through: upstream.body is a web ReadableStream; passing it
+  // directly avoids buffering whole videos in memory.
+  return new Response(upstream.body, { status: upstream.status, headers: out });
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const p = url.pathname;
+
+    if (p === '/') {
+      return Response.redirect(new URL('/4chan/pol', url.origin).toString(), 302);
+    }
+
+    let m = p.match(/^\/api\/4chan\/([a-z0-9]+)\/catalog\.json$/i);
+    if (m) return proxyApi(request, 'catalog', m[1].toLowerCase());
+
+    m = p.match(/^\/api\/4chan\/([a-z0-9]+)\/threads\.json$/i);
+    if (m) return proxyApi(request, 'threads', m[1].toLowerCase());
+
+    m = p.match(/^\/api\/4chan\/([a-z0-9]+)\/thread\/(\d+)\.json$/i);
+    if (m) return proxyApi(request, 'thread', m[1].toLowerCase(), m[2]);
+
+    m = p.match(/^\/media\/4chan\/([a-z0-9]+)\/(\d+\.[a-z0-9]+)$/i);
+    if (m) return proxyMedia(request, m[1].toLowerCase(), m[2]);
+
+    // SPA shell + statics via the assets binding.
+    if (env.ASSETS) {
+      const asset = await env.ASSETS.fetch(request);
+      if (asset.status !== 404) return asset;
+      if (/^\/4chan\/[a-z0-9]+\/?$/i.test(p)) {
+        const indexReq = new Request(new URL('/index.html', url.origin), request);
+        return env.ASSETS.fetch(indexReq);
+      }
+      return asset;
+    }
+
+    return jsonResponse(404, { error: 'not_found' });
+  },
+};
