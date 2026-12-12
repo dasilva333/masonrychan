@@ -1,0 +1,34 @@
+# dependencies / build artifacts
+node_modules/
+
+# logs & runtime state
+*.log
+logs/
+*.pid
+
+# local tunnels / proxy state
+cloudflared-*.log
+*.trycloudflare.*
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
+*.org
+
+# secrets / env (server reads PORT/HOST from env; nothing client-side)
+.env
+.env.local
+
+# coverage / test artifacts
+coverage/
+.nyc_output/
+
+# scratch
+tmp/
+scratch/
+dist/
+build/
