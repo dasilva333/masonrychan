@@ -15,11 +15,13 @@
  *  GET /api/4chan/:board/thread/:no.json   (available for later; v1 UI is preview-only)
  *  GET /style.css, /app.js    -> static files from public/
  *
- * Media is streamed with node:https (HTTP/1.1) rather than fetch/undici:
- * i.4cdn.org negotiates HTTP/2 with fetch, and an aborted video/image
- * resets the h2 stream, which undici surfaces as an uncaught 'error'
- * event on the web ReadableStream — killing the whole process. The
- * https.request path handles client aborts as ordinary stream errors.
+ * All upstream traffic uses node:https (HTTP/1.1), never fetch/undici:
+ * 4cdn negotiates HTTP/2 with fetch, and a reset/aborted h2 stream is
+ * surfaced by undici as an uncaught 'error' event ('terminated' /
+ * ECONNRESET) that kills the whole process — it bypasses try/catch
+ * around the await. This bit both paths: media aborts (video seeking,
+ * closing the modal) and plain catalog polls. The https.request path
+ * absorbs resets as ordinary request errors we can handle or stale-fallback.
  */
 const http = require('node:http');
 const https = require('node:https');
@@ -30,9 +32,14 @@ const { URL } = require('node:url');
 const PORT = Number(process.env.PORT || 8789);
 const HOST = process.env.HOST || '0.0.0.0';
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const UPSTREAM = 'https://a.4cdn.org';
 const TTL_MS = 10000; // never re-hammer upstream more than once per 10s per resource
 const UA = 'masonrychan/0.1 (local dev; viewers: catalog pol/g/biz/v/a)';
+
+// Last-resort guard: nothing a single upstream/client socket reset does
+// should ever take the process down. Log it and keep serving (the request
+// that faulted simply fails / falls back to stale cache).
+process.on('uncaughtException', (e) => { console.error('[uncaught]', e && e.message ? e.message : e); });
+process.on('unhandledRejection', (e) => { console.error('[unhandledRejection]', e && e.message ? e.message : e); });
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -58,6 +65,22 @@ function throttle() {
   return upstreamChain;
 }
 
+// Buffered GET via node:https (HTTP/1.1). Resolves { status, headers, body };
+// rejects only on transport error — callers stale-fallback on any failure.
+function httpsGet(host, pathStr, headers) {
+  return new Promise((resolve, reject) => {
+    const req = https.request({ host, path: pathStr, method: 'GET', headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode || 0, headers: res.headers, body: Buffer.concat(chunks) }));
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.setTimeout(20000, () => { try { req.destroy(new Error('upstream_timeout')); } catch (_) {} });
+    req.end();
+  });
+}
+
 async function fetchUpstream(kind, board, threadNo) {
   const key = `${board}/${kind}${threadNo ? '/' + threadNo : ''}`;
   const hit = cache.get(key);
@@ -65,30 +88,31 @@ async function fetchUpstream(kind, board, threadNo) {
     return { status: 200, body: hit.body, cached: true };
   }
   await throttle();
-  const url = kind === 'thread'
-    ? `${UPSTREAM}/${board}/thread/${threadNo}.json`
-    : `${UPSTREAM}/${board}/${kind}.json`;
+  const upPath = kind === 'thread'
+    ? `/${board}/thread/${threadNo}.json`
+    : `/${board}/${kind}.json`;
   const headers = { 'User-Agent': UA, 'Accept': 'application/json' };
   if (hit && hit.lastModified) headers['If-Modified-Since'] = hit.lastModified;
   let res;
   try {
-    res = await fetch(url, { headers });
+    res = await httpsGet('a.4cdn.org', upPath, headers);
   } catch (e) {
+    // Transport reset/timeout: serve stale cache if we have it, else 502
+    // (never throw — the caller would 500, and undici used to crash here).
     if (hit) return { status: 200, body: hit.body, cached: true, stale: true };
-    throw e;
+    return { status: 502, body: Buffer.from(JSON.stringify({ error: 'upstream_unreachable' })) };
   }
   if (res.status === 304 && hit) {
     hit.fetchedAt = Date.now();
     return { status: 200, body: hit.body, cached: true };
   }
-  if (!res.ok) {
+  if (res.status < 200 || res.status >= 300) {
     // Upstream hiccup with a cached copy: serve stale rather than blanking the UI.
     if (hit) return { status: 200, body: hit.body, cached: true, stale: true };
     return { status: res.status, body: Buffer.from(JSON.stringify({ error: 'upstream_' + res.status })) };
   }
-  const body = Buffer.from(await res.arrayBuffer());
-  cache.set(key, { body, lastModified: res.headers.get('last-modified'), fetchedAt: Date.now() });
-  return { status: 200, body, cached: false };
+  cache.set(key, { body: res.body, lastModified: res.headers['last-modified'], fetchedAt: Date.now() });
+  return { status: 200, body: res.body, cached: false };
 }
 
 // --- http server ----------------------------------------------------------
@@ -168,6 +192,7 @@ function proxyMedia(req, res, board, file) {
       upRes.on('error', () => { try { res.destroy(); } catch (_) {} });
       res.on('error', () => { try { upReq.destroy(); } catch (_) {} });
       res.on('close', () => { try { upReq.destroy(); } catch (_) {} });
+      upReq.setTimeout(0); // long videos: no idle timeout mid-stream
       upRes.pipe(res);
     }
   );
