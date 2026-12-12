@@ -11,7 +11,8 @@
   (confirmed live after first deploy; until then the URL is provisional)
 - **Repo:** https://github.com/dasilva333/masonrychan
 - **Last verified:** 2026-12-12 — `wrangler dev` parity green (shell/API/
-  media). Live `workers.dev` verification pending deploy.
+  media). Live deploy verified for shell + media; live JSON proxy blocked
+  upstream (see §8a) — API fix pending architecture decision.
 
 ---
 
@@ -171,6 +172,28 @@ curl -s $BASE/app.js | grep 'Poll: High'                                  # 60s 
 
 Any mismatch is a migration bug to fix in `worker.js` — not a doc tweak.
 
+### 8a. Known live blocker: `a.4cdn.org` 403s Worker egress (2026-12-12)
+
+Live `https://masonrychan.r1ch4rd.workers.dev` parity (version
+`9177f915`): shell `200`, media proxy `200`, but **all** JSON boards
+(`pol/g/biz/v/a` catalog + threads) return `{"error":"upstream_403"}`.
+`wrangler dev` (local runtime, home-IP egress) passes the same requests
+with `200`, and direct `curl` from this Mac gets `200` for any UA
+(including empty). A deployed browser-UA variant also got `403`, so this
+is **not** a UA-string problem — 4chan's Cloudflare is rejecting
+Cloudflare-Worker egress (IP/TLS fingerprint) on `a.4cdn.org`.
+`i.4cdn.org` media is **not** blocked.
+
+| Option | What | Trade-off |
+| :--- | :--- | :--- |
+| **A (recommended interim)** | Worker serves shell+media; frontend API base points at the Mac Node proxy behind the quick tunnel | Works today; Mac + tunnel must stay up; URL churns on tunnel restart |
+| B | Self-host JSON fetch on a non-Cloudflare host (VPS/HF/etc.), Worker proxies to it | Always-on; new host to run/secure |
+| C | Keep probing CF fetch tweaks (headers/colo) | Low odds; evidence says egress-blocked, not header-blocked |
+
+Decision pending from owner. Node `server.js` on `:8789` + tunnel remain
+the working JSON path until one is picked. Do not mark Phase 2 complete
+until live API parity (§8) passes.
+
 ## 9. Migration log
 
 - **2026-12-12 — Phase 2 started.** Architecture approved: single Worker +
@@ -182,7 +205,12 @@ Any mismatch is a migration bug to fix in `worker.js` — not a doc tweak.
   `a.4cdn.org` accepts Worker-runtime fetches; API `X-Cache MISS→HIT`
   (Cache API, `s-maxage=10`); media `Range → 206` and abort-survival match
   Node. Assets `html_handling` 307 gotcha found and fixed in `serveShell`
-  (see §7). Next: deploy to r1ch4rd account + live parity.
+  (see §7).
+- **2026-12-12 — Deployed to r1ch4rd account** (`masonrychan.r1ch4rd.workers.dev`,
+  versions `a6852c31` → UA test `e71df288` → reverted `9177f915`).
+  Live shell/media `200`; live JSON `403` on all boards (see §8a).
+  Browser-UA variant did not help — egress fingerprint block, not UA.
+  Awaiting owner decision on Option A/B/C before calling Phase 2 done.
 - **Node-era crashes (context):** media proxy `fetch`→`node:https`
   (`4cac435`); JSON proxy `fetch`→`node:https` + process guard
   (`f40899b`); poll cadence 12s/30s→60s/5m (`69543eb`). Full history in
