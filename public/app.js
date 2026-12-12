@@ -320,6 +320,43 @@ createApp({
       const idx = selectedIdx.value + delta;
       if (idx >= 0 && idx < filtered.value.length) openThread(filtered.value[idx]);
     }
+    // --- touch gestures on the thread modal (custom, no Hammer) ----------
+    // Swipe down -> close, swipe left -> next, swipe right -> prev.
+    // Horizontal swipes work anywhere in the modal (incl. over media).
+    // Down-swipe only fires at the top of the scroll area, so normal
+    // scrolling/tapping/video controls are untouched. No visual changes.
+    const touchStart = ref(null);
+    function onModalTouchStart(e) {
+      if (!e.touches || e.touches.length !== 1) { touchStart.value = null; return; }
+      const t = e.touches[0];
+      touchStart.value = { x: t.clientX, y: t.clientY, time: Date.now() };
+    }
+    function onModalTouchEnd(e) {
+      const s = touchStart.value;
+      touchStart.value = null;
+      if (!s || !selected.value) return;
+      const end = (e.changedTouches && e.changedTouches[0]) || null;
+      if (!end) return;
+      const dx = end.clientX - s.x;
+      const dy = end.clientY - s.y;
+      const adx = Math.abs(dx), ady = Math.abs(dy);
+      const dt = Date.now() - s.time;
+      // Ignore control taps/drags: header buttons, links, video controls.
+      const target = e.target;
+      if (target && target.closest && target.closest('button, a, video, input, textarea, select')) return;
+      // Horizontal: prev/next anywhere (dominant axis, decisive swipe).
+      if (adx >= 60 && adx >= ady * 1.6 && dt <= 800) {
+        if (dx < 0) stepThread(1); else stepThread(-1);
+        return;
+      }
+      // Vertical down: close only when already at the top (scrollTop ~0)
+      // and moving decisively downward — otherwise it's just scrolling.
+      if (dy >= 70 && ady >= adx * 1.6 && dt <= 800) {
+        const scroller = document.getElementById('sheetScroll');
+        if (scroller && scroller.scrollTop <= 4) closeThread();
+      }
+    }
+    function onModalTouchCancel() { touchStart.value = null; }
     function toggleHistory() { showHistory.value = !showHistory.value; }
     function isHot(t) { return velocity(t) >= 3.2; }
     function vel(t) { return velocity(t); }
@@ -372,6 +409,7 @@ createApp({
       switchBoard, toggleWindow, toggleSearch, clearSearch, resetFilters,
       setSort, toggleDensity, openThread, closeThread, cyclePollMode, toggleSeen, isSeen,
       hasPrev, hasNext, stepThread, headlineOf,
+      onModalTouchStart, onModalTouchEnd, onModalTouchCancel,
       showHistory, history, toggleHistory, openHistory, clearHistory, historyAgo, onPopClick,
     };
   },
@@ -527,7 +565,7 @@ createApp({
     </div>
 
     <div v-if="selected" class="backdrop" @click="closeThread">
-      <div class="thread-modal" @click.stop>
+      <div class="thread-modal" @click.stop @touchstart.passive="onModalTouchStart" @touchend="onModalTouchEnd" @touchcancel="onModalTouchCancel">
         <div class="sheet-head font-mono-num">
           <div class="l">
             <span class="bcode">/{{boardObj.code}}/</span>
