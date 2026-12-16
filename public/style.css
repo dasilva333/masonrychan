@@ -214,6 +214,7 @@ img { display: block; }
 .card-top .l, .card-top .r { display: flex; align-items: center; }
 .card-top .l > * + *, .card-top .r > * + * { margin-left: 4px; }
 .card-top .thread-no { color: #9ca3af; }
+.card-top .card-board { color: var(--accent-emerald); font-weight: 700; margin-right: 4px; }
 .card-top .bump-age { color: rgba(16,185,129,0.9); }
 .flag-max { color: #fb7185; font-weight: 700; }
 .card-body { padding: 6px; }

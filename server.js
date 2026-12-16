@@ -154,8 +154,8 @@ const server = http.createServer(async (req, res) => {
     m = p.match(/^\/media\/4chan\/([a-z0-9]+)\/(\d+\.[a-z0-9]+)$/i);
     if (m) return proxyMedia(req, res, m[1].toLowerCase(), m[2]);
 
-    // App route: keep the /4chan/:board slug in the URL
-    if (/^\/4chan\/[a-z0-9]+\/?$/i.test(p)) {
+    // App route: keep the /4chan/:board (or /4chan/b1+b2+...) slug in the URL
+    if (/^\/4chan\/[a-z0-9+]+\/?$/i.test(p)) {
       return serveStatic(res, '/index.html');
     }
 

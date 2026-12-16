@@ -194,8 +194,9 @@ export default {
     // The assets binding 307-redirects /index.html -> / and any extensionless
     // path that looks like a directory (incl. /4chan/pol) -> /. Intercept the
     // board slug BEFORE delegating and serve the shell body at this URL, so
-    // the slug is preserved (frontend reads board from location.pathname).
-    if (/^\/4chan\/[a-z0-9]+\/?$/i.test(p) || p === '/index.html') {
+    // the slug is preserved (frontend reads board(s) from location.pathname;
+    // supports both /4chan/pol and rollup /4chan/pol+x+t+g).
+    if (/^\/4chan\/[a-z0-9+]+\/?$/i.test(p) || p === '/index.html') {
       return serveShell(request, url, env);
     }
 

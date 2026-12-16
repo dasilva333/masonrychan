@@ -53,9 +53,19 @@ function saveHistory(h) {
   try { localStorage.setItem(HISTORY_KEY, JSON.stringify(h.slice(0, HISTORY_CAP))); } catch (e) {}
 }
 
-function boardFromPath() {
-  const m = location.pathname.match(/^\/4chan\/([a-z0-9]+)/i);
-  return m ? m[1].toLowerCase() : 'pol';
+const MAX_ROLLUP_BOARDS = 4;
+function parseBoardSlug(slug) {
+  const parts = String(slug || '').toLowerCase().split('+').map(s => s.replace(/[^a-z0-9]/g, '')).filter(Boolean);
+  const unique = [];
+  for (const b of parts) {
+    if (!unique.includes(b)) unique.push(b);
+    if (unique.length >= MAX_ROLLUP_BOARDS) break;
+  }
+  return unique.length ? unique : ['pol'];
+}
+function boardsFromPath() {
+  const m = location.pathname.match(/^\/4chan\/([a-z0-9+]+)/i);
+  return parseBoardSlug(m ? m[1] : 'pol');
 }
 function fmtAge(unixSec, now) {
   const diff = Math.max(1, now - unixSec);
@@ -108,9 +118,10 @@ const SafeHtml = {
   render() { return h('div', { innerHTML: sanitizeCom(this.html) }); },
 };
 
-function thumbUrl(board, t) { return t.tim ? `https://t.4cdn.org/${board}/${t.tim}s.jpg` : ''; }
-function fullUrl(board, t) { return t.tim ? `/media/4chan/${board}/${t.tim}${t.ext}` : ''; }
-function threadUrl(board, t) { return `https://boards.4chan.org/${board}/thread/${t.no}`; }
+function threadBoard(t, fallback) { return (t && t._board) || fallback || 'pol'; }
+function thumbUrl(board, t) { const b = threadBoard(t, board); return t.tim ? `https://t.4cdn.org/${b}/${t.tim}s.jpg` : ''; }
+function fullUrl(board, t) { const b = threadBoard(t, board); return t.tim ? `/media/4chan/${b}/${t.tim}${t.ext}` : ''; }
+function threadUrl(board, t) { const b = threadBoard(t, board); return `https://boards.4chan.org/${b}/thread/${t.no}`; }
 function isVideo(t) { return t.ext && ['.webm', '.mp4'].includes(String(t.ext).toLowerCase()); }
 function headlineOf(t) {
   const html2text = (s) => {
@@ -126,8 +137,14 @@ function headlineOf(t) {
 createApp({
   components: { SafeHtml },
   setup() {
-    const board = ref(boardFromPath());
-    const boardObj = computed(() => BOARDS.find(b => b.code === board.value) || { code: board.value, name: board.value });
+    const boards = ref(boardsFromPath());
+    const board = computed(() => boards.value[0] || 'pol');
+    const boardSlug = computed(() => boards.value.join('+'));
+    const isMultiBoard = computed(() => boards.value.length > 1);
+    const boardObj = computed(() => {
+      if (isMultiBoard.value) return { code: boardSlug.value, name: `${boards.value.length} boards` };
+      return BOARDS.find(b => b.code === board.value) || { code: board.value, name: board.value };
+    });
     const threads = ref([]);
     const now = ref(0);            // anchor = max last_modified (matches mockup semantics, live)
     const loading = ref(true);
@@ -136,7 +153,8 @@ createApp({
     const pollModeIdx = ref(Math.max(0, POLL_MODES.findIndex(m => m.id === prefs.pollMode)));
     const pollMode = computed(() => POLL_MODES[pollModeIdx.value]);
     const pollLeft = ref(POLL_MODES[0].secs);
-    const catalogStamp = ref('');
+    const boardCatalogs = {};      // b -> thread[]
+    const boardStamps = {};        // b -> threads.json stamp
 
     const state = reactive({
       sort: prefs.sort || 'bump', timeWindow: null, searchQuery: '',
@@ -156,10 +174,11 @@ createApp({
 
     function recordHistory(t) {
       if (!t || !t.no) return;
+      const b = threadBoard(t, board.value);
       const headline = headlineOf(t);
       history.value = [
-        { no: t.no, board: board.value, headline, viewedAt: Date.now() },
-        ...history.value.filter(h => !(h.no === t.no && h.board === board.value)),
+        { no: t.no, board: b, headline, viewedAt: Date.now() },
+        ...history.value.filter(h => !(h.no === t.no && h.board === b)),
       ].slice(0, HISTORY_CAP);
       saveHistory(history.value);
     }
@@ -205,9 +224,10 @@ createApp({
       const win = state.timeWindow ? WINMAP[state.timeWindow] : null;
       const q = state.searchQuery.trim().toLowerCase();
       let list = threads.value.filter(t => {
-        if (!state.showSeen && seenSet.value.has(`${board.value}:${t.no}`)) return false;
+        const tb = threadBoard(t, board.value);
+        if (!state.showSeen && seenSet.value.has(`${tb}:${t.no}`)) return false;
         if (win && (n - t.last_modified) > win) return false;
-        if (q && !(`${t.no} ${t.sub || ''} ${t.com || ''}`.toLowerCase().includes(q))) return false;
+        if (q && !(`${tb} ${t.no} ${t.sub || ''} ${t.com || ''}`.toLowerCase().includes(q))) return false;
         return true;
       });
       list = list.slice().sort((a, b) => {
@@ -225,7 +245,7 @@ createApp({
       return list;
     });
     const filterActive = computed(() => !!(state.timeWindow || state.searchQuery.trim() || !state.showSeen));
-    function isSeen(t) { return seenSet.value.has(`${board.value}:${t.no}`); }
+    function isSeen(t) { return seenSet.value.has(`${threadBoard(t, board.value)}:${t.no}`); }
 
     async function fetchJson(url) {
       const r = await fetch(url, { headers: { Accept: 'application/json' } });
@@ -233,13 +253,30 @@ createApp({
       return r.json();
     }
 
-    async function loadCatalog() {
-      const pages = await fetchJson(`/api/4chan/${board.value}/catalog.json`);
+    function rebuildThreads() {
       const flat = [];
-      for (const pg of pages) for (const t of pg.threads || []) flat.push(t);
+      for (const b of boards.value) {
+        const list = boardCatalogs[b];
+        if (list) for (const t of list) flat.push(t);
+      }
       threads.value = flat;
       now.value = flat.reduce((mx, t) => Math.max(mx, t.last_modified || 0), 0) || Math.floor(Date.now() / 1000);
-      if (selected.value) selected.value = flat.find(t => t.no === selected.value.no) || selected.value;
+      if (selected.value) {
+        const sb = threadBoard(selected.value, board.value);
+        selected.value = flat.find(t => t.no === selected.value.no && threadBoard(t, board.value) === sb) || selected.value;
+      }
+    }
+
+    async function loadBoardCatalog(b) {
+      const pages = await fetchJson(`/api/4chan/${b}/catalog.json`);
+      const list = [];
+      for (const pg of pages) {
+        for (const t of pg.threads || []) {
+          t._board = b;
+          list.push(t);
+        }
+      }
+      boardCatalogs[b] = list;
     }
 
     function threadsStamp(pages) {
@@ -249,12 +286,22 @@ createApp({
     }
 
     async function pollOnce() {
-      try {
-        const pages = await fetchJson(`/api/4chan/${board.value}/threads.json`);
-        const stamp = threadsStamp(pages);
-        if (stamp !== catalogStamp.value) { catalogStamp.value = stamp; await loadCatalog(); }
-        error.value = '';
-      } catch (e) { error.value = 'poll failed: ' + e.message; }
+      const active = boards.value.slice();
+      const errs = [];
+      let changed = false;
+      await Promise.all(active.map(async (b) => {
+        try {
+          const pages = await fetchJson(`/api/4chan/${b}/threads.json`);
+          const stamp = threadsStamp(pages);
+          if (stamp !== boardStamps[b]) {
+            boardStamps[b] = stamp;
+            await loadBoardCatalog(b);
+            changed = true;
+          }
+        } catch (e) { errs.push(`/${b}/: ${e.message}`); }
+      }));
+      if (changed) rebuildThreads();
+      error.value = errs.length ? 'poll failed: ' + errs.join('; ') : '';
     }
 
     let tickTimer = null;
@@ -280,20 +327,39 @@ createApp({
       loading.value = true; error.value = '';
       selected.value = null; showBoards.value = false; showHistory.value = false;
       state.timeWindow = null; state.searchQuery = ''; state.searchOpen = false;
-      try {
-        const tp = await fetchJson(`/api/4chan/${board.value}/threads.json`).catch(() => []);
-        catalogStamp.value = Array.isArray(tp) ? threadsStamp(tp) : '';
-        await loadCatalog();
-      } catch (e) { error.value = e.message; }
+      const canonical = `/4chan/${boardSlug.value}`;
+      if (location.pathname !== canonical) history.replaceState({}, '', canonical);
+      for (const k of Object.keys(boardCatalogs)) delete boardCatalogs[k];
+      for (const k of Object.keys(boardStamps)) delete boardStamps[k];
+      const active = boards.value.slice();
+      const errs = [];
+      await Promise.all(active.map(async (b) => {
+        try {
+          const tp = await fetchJson(`/api/4chan/${b}/threads.json`).catch(() => []);
+          boardStamps[b] = Array.isArray(tp) ? threadsStamp(tp) : '';
+          await loadBoardCatalog(b);
+        } catch (e) { errs.push(`/${b}/: ${e.message}`); }
+      }));
+      rebuildThreads();
+      error.value = errs.length ? errs.join('; ') : '';
       loading.value = false;
       startPolling();
     }
 
     function switchBoard(code) {
-      if (code === board.value) { showBoards.value = false; return; }
-      history.pushState({}, '', `/4chan/${code}`);
-      board.value = code;
+      const next = parseBoardSlug(code);
+      const nextSlug = next.join('+');
+      if (nextSlug === boardSlug.value) { showBoards.value = false; return; }
+      history.pushState({}, '', `/4chan/${nextSlug}`);
+      boards.value = next;
       boot();
+    }
+    function onPopState() {
+      const next = boardsFromPath();
+      if (next.join('+') !== boardSlug.value) {
+        boards.value = next;
+        boot();
+      }
     }
     function toggleWindow(w) { state.timeWindow = state.timeWindow === w ? null : w; }
     function toggleSearch() {
@@ -313,7 +379,11 @@ createApp({
       setTimeout(() => { const el = document.getElementById('sheetScroll'); if (el) el.scrollTop = 0; }, 0);
     }
     function closeThread() { selected.value = null; }
-    const selectedIdx = computed(() => selected.value ? filtered.value.findIndex(t => t.no === selected.value.no) : -1);
+    const selectedIdx = computed(() => {
+      if (!selected.value) return -1;
+      const sb = threadBoard(selected.value, board.value);
+      return filtered.value.findIndex(t => t.no === selected.value.no && threadBoard(t, board.value) === sb);
+    });
     const hasPrev = computed(() => selectedIdx.value > 0);
     const hasNext = computed(() => selectedIdx.value >= 0 && selectedIdx.value < filtered.value.length - 1);
     function stepThread(delta) {
@@ -378,12 +448,12 @@ createApp({
     }
     function onPopClick(e) { e.stopPropagation(); }
     function openHistory(h) {
-      const live = threads.value.find(t => t.no === h.no);
+      const live = threads.value.find(t => t.no === h.no && threadBoard(t, board.value) === h.board);
       if (live) { showHistory.value = false; openThread(live); }
       else {
         // cross-board hop: keep history but switch board, thread may 404
         showHistory.value = false;
-        if (h.board !== board.value) switchBoard(h.board);
+        if (!boards.value.includes(h.board)) switchBoard(h.board);
       }
     }
     function clearHistory() { history.value = []; saveHistory([]); }
@@ -393,17 +463,20 @@ createApp({
       boot();
       document.addEventListener('keydown', onKey);
       document.addEventListener('click', onDocClick);
+      window.addEventListener('popstate', onPopState);
     });
     onUnmounted(() => {
       stopPolling();
       document.removeEventListener('keydown', onKey);
       document.removeEventListener('click', onDocClick);
+      window.removeEventListener('popstate', onPopState);
     });
 
     return {
-      board, boardObj, BOARDS, threads, now, loading, error, pollMode, pollLeft, stats,
+      board, boards, boardSlug, isMultiBoard, boardObj, BOARDS, threads, now, loading, error, pollMode, pollLeft, stats,
       state, filtered, filterActive, showBoards, selected,
-      fmtBytes, thumbUrl: (t) => thumbUrl(board.value, t), fullUrl: (t) => fullUrl(board.value, t),
+      fmtBytes, threadBoard: (t) => threadBoard(t, board.value),
+      thumbUrl: (t) => thumbUrl(board.value, t), fullUrl: (t) => fullUrl(board.value, t),
       threadUrl: (t) => threadUrl(board.value, t),
       isVideo, isHot, vel, age, bumpAge, replyAge,
       switchBoard, toggleWindow, toggleSearch, clearSearch, resetFilters,
@@ -429,8 +502,8 @@ createApp({
           </button>
           <div v-if="showBoards" class="popover" @click.stop>
             <div class="popover-head font-mono-num"><span>Switch Board</span><span>a.4cdn.org</span></div>
-            <button v-for="b in BOARDS" :key="b.code" class="board-opt" :class="{cur: b.code===board}" @click="switchBoard(b.code)">
-              <span><span class="font-mono-num" :style="{fontWeight:700, color: b.code===board ? '#34d399' : '#9ca3af'}">/{{b.code}}/</span> {{b.name}}</span>
+            <button v-for="b in BOARDS" :key="b.code" class="board-opt" :class="{cur: !isMultiBoard && b.code===board}" @click="switchBoard(b.code)">
+              <span><span class="font-mono-num" :style="{fontWeight:700, color: (!isMultiBoard && b.code===board) ? '#34d399' : '#9ca3af'}">/{{b.code}}/</span> {{b.name}}</span>
             </button>
           </div>
         </div>
@@ -501,7 +574,7 @@ createApp({
     <div v-else-if="error && !threads.length" class="status-bar err">{{error}}</div>
 
     <main :class="['masonry-grid', state.density==='hyper' ? 'density-hyper' : 'density-ultra']">
-      <article v-for="t in filtered" :key="t.no"
+      <article v-for="t in filtered" :key="(t._board || board) + ':' + t.no"
         class="masonry-item" :class="{'hot-thread': isHot(t), 'sticky-thread': !!t.sticky}"
         @click="openThread(t)">
         <div class="card-top font-mono-num">
@@ -509,6 +582,7 @@ createApp({
             <span v-if="t.sticky" title="Sticky">📌</span>
             <span v-if="t.closed" title="Closed">🔒</span>
             <span v-if="t.bumplimit" class="flag-max" title="Bump Limit">MAX</span>
+            <span v-if="isMultiBoard" class="card-board">/{{t._board}}/</span>
             <span class="thread-no">#{{t.no}}</span>
           </div>
           <div class="r">
@@ -568,7 +642,7 @@ createApp({
       <div class="thread-modal" @click.stop @touchstart.passive="onModalTouchStart" @touchend="onModalTouchEnd" @touchcancel="onModalTouchCancel">
         <div class="sheet-head font-mono-num">
           <div class="l">
-            <span class="bcode">/{{boardObj.code}}/</span>
+            <span class="bcode">/{{threadBoard(selected)}}/</span>
             <span style="color:#d1d5db">#{{selected.no}}</span>
             <span class="meta-dim">· {{age(selected)}} ago · R:<strong>{{selected.replies}}</strong> · I:<strong>{{selected.images}}</strong></span>
             <span class="vel-badge">{{vel(selected)}}/m</span>
