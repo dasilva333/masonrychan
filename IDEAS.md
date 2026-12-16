@@ -98,39 +98,48 @@ cap + KV caching so `/4chan/pol+x+t+g` cold loads never burst into 429s.
 for on-demand context lookup — decoding "if you know, you know" slang,
 fact-checking cropped screenshots, or summarizing 200-reply threads.
 
-### Presets
+### Presets (MVP = 2, Backlog = 3)
+
+**Phase 1 MVP (build & tune first):**
 
 | Pill | Purpose | Web Search? | Context Fed In |
 | :--- | :--- | :--- | :--- |
-| **✦ Explain / Lore** | Decode board jargon, faces, filenames, and current-week news hook | Yes | `sub`, `com`, `filename`, `last_replies[]`, `board`, current date |
-| **✓ Fact Checker** | Verify cropped tweets/headlines, find original source/date, flag edits | Yes | Same + OP image (when filename is generic like `IMG_9192.jpg`) |
-| **🔎 Source Hunter** | Track down original tweet, study, news article, or full video clip | Yes | `filename`, `sub`, `com`, OP image |
-| **⚡ Thread Pulse** | Summarize reply camps + surface sources/links dropped in comments | No | Full `a.4cdn.org/{board}/thread/{no}.json` (already proxied in `worker.js`) |
+| **✦ Explain / Lore** | Decode board jargon, cryptic 1-word titles (`"Apologize"`), faces/filenames, and current-week news hook | Yes (`web_search_20260209`) | `sub`, `com`, `filename + ext`, `last_replies[]` (top 3–5), `board`, current date |
+| **✓ Fact Checker** | Verify cropped tweets/Truths, `"BREAKING"` headlines, charts, and ragebait screenshots; find primary source/date and flag edits/satire | Yes (`web_search_20260209`) | Same + OP image (critical when filename is generic like `IMG_9192.jpg`) |
 
-### Upstream Wire Spec (Verified in `airi_dasilva333`)
+**Phase 2 Backlog (document & add once MVP is solid):**
 
-From [`airi_dasilva333/packages/stage-ui/src/stores/llm.ts`](file:///Users/richardpinedo/Projects.nosync/airi/airi_dasilva333/packages/stage-ui/src/stores/llm.ts#L517-L585):
+| Pill | Purpose | Web Search? | Context Fed In |
+| :--- | :--- | :--- | :--- |
+| **⚡ Thread Pulse** | Summarize main reply camps (`60% bait, 25% ...`), best counter-arguments, and links dropped in 200+ reply threads | No | Full `a.4cdn.org/{board}/thread/{no}.json` (already proxied in `worker.js`) |
+| **⚖ Steelman / Both Sides** | Strip slurs/shitposting to lay out the strongest real-world argument for and against OP's thesis | Optional | `sub`, `com`, `filename`, top replies |
+| **🔎 Source Hunter** | Track down the original tweet, news article, study, or full video clip behind uncredited media | Yes | OP image + `filename + ext`, `sub`, `com` |
 
-- **Endpoint:** `POST https://opencode.ai/zen/go/v1/messages` (Anthropic Messages format)
-- **Headers:**
-  - `x-api-key: <OPENCODE_API_KEY>` (stored via `wrangler secret put`)
-  - `anthropic-version: 2023-06-01`
-  - `x-opencode-session: masonrychan-<id>`
-  - `Content-Type: application/json`
-- **Body:**
-  ```json
-  {
-    "model": "deepseek-v4.1-flash",
-    "max_tokens": 64000,
-    "messages": [{ "role": "user", "content": "..." }],
-    "tools": [{ "type": "web_search_20260209", "name": "web_search" }]
-  }
-  ```
-  - `max_tokens` is **strictly required** by this endpoint (omitting it returns HTTP `400`).
-- **Response parsing:**
-  - Read `data.content[]`: take `type === 'text'` blocks (skipping pre-search
-    preamble via `textBlocks.slice(1)` when multi-hop) and extract citations
-    from `type === 'web_search_tool_result'` blocks (`item.title`, `item.url`).
+### Upstream Wire Spec (Verified in Experiment B on OpenRouter)
+
+- **Important finding (2026-12-15):** OpenCode Go's `/zen/go/v1/messages`
+  (`tools: [{ type: 'web_search_20260209', name: 'web_search' }]`) does **not**
+  execute server-side web search (0/3 benchmarks ran search; Fact Checker
+  hallucinated `"Fake or Edited"` on real Dec 2026 posts).
+- **Verified working stack:** **OpenRouter** (`openrouter.ai/api/v1/chat/completions`)
+  with `deepseek/deepseek-v4-flash` and `tools: [{ type: 'openrouter:web_search' }]`
+  — supports both **multimodal `image_url`** and **live `openrouter:web_search`**
+  in one single call (`7.7s–17.2s`, 5 live `url_citation` annotations per call):
+  - **Endpoint:** `POST https://openrouter.ai/api/v1/chat/completions`
+  - **Headers:** `Authorization: Bearer <OPENROUTER_API_KEY>`, `Content-Type: application/json`, `HTTP-Referer`, `X-Title`
+  - **Body:**
+    ```json
+    {
+      "model": "deepseek/deepseek-v4-flash",
+      "messages": [
+        { "role": "system", "content": "..." },
+        { "role": "user", "content": "..." }
+      ],
+      "tools": [{ "type": "openrouter:web_search" }]
+    }
+    ```
+  - **Response parsing:** `choices[0].message.content` + `choices[0].message.annotations[]` (`type === 'url_citation'`).
+  - *(Note: Idea 1's topic/vibe classifier still uses `jev-1.14` on OpenCode Go `/inference/go/systemone/v1/systemone`.)*
 
 ### Caching & UI
 
