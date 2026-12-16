@@ -86,6 +86,12 @@ Constraints (webOS 5 / Chrome 79 — see repo `AGENTS.md`):
 
 ## Phase 4 — Feature backlog
 
+*(Detailed engineering specs for the top three upcoming features live in
+[IDEAS.md](IDEAS.md).)*
+
+- [ ] **Topic classifier & mute filters** (`jev-1.14` System-1 + fast rules) — see [IDEAS.md](IDEAS.md#idea-1--topic-classifier--mute-filters-pol--friends).
+- [ ] **AI Lens modal presets** (`deepseek-v4.1-flash` + `web_search_20260209`) — Explain, Fact Checker, Source Hunter, Thread Pulse — see [IDEAS.md](IDEAS.md#idea-2--ai-lens-modal-research-presets).
+- [ ] **Multi-board URL rollup** (`/4chan/pol+x+t+g`, max 4 boards) — see [IDEAS.md](IDEAS.md#idea-3--multi-board-rollup-via-url-hacking-4chanpolxtg).
 - [ ] Full-thread fetch in modal (`thread/:no.json` already proxied
       server-side; modal currently shows catalog preview only).
 - [ ] Exact post velocity — `Δreplies` diffing across `threads.json`
