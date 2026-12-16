@@ -100,7 +100,7 @@ img { display: block; }
 .icon-btn.poll-off  { color: var(--accent-rose); background: rgba(244,63,94,0.12); border-color: rgba(244,63,94,0.35); }
 .icon-btn.poll-med  { color: var(--accent-amber); background: rgba(245,158,11,0.12); border-color: rgba(245,158,11,0.35); }
 .icon-btn.poll-high { color: var(--accent-emerald); background: rgba(16,185,129,0.12); border-color: rgba(16,185,129,0.35); }
-.icon-btn.seen-toggle.off { color: var(--accent-rose); background: rgba(244,63,94,0.12); border-color: rgba(244,63,94,0.35); }
+.icon-btn.seen-toggle.off, .icon-btn.topic-toggle.off { color: var(--accent-rose); background: rgba(244,63,94,0.12); border-color: rgba(244,63,94,0.35); }
 .icon-btn[data-tip]:hover::after {
   content: attr(data-tip); position: absolute; top: calc(100% + 5px); right: 0; z-index: 60;
   background: #181b23; color: #e4e7ec; border: 1px solid rgba(255,255,255,0.14);
@@ -142,6 +142,9 @@ img { display: block; }
 }
 .board-opt:hover { background: rgba(255,255,255,0.06); }
 .board-opt.cur { background: rgba(16,185,129,0.15); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.3); }
+.popover.topics-pop { left: auto; right: 0; width: 236px; }
+.board-opt.muted { background: rgba(244,63,94,0.12); color: #fda4af; text-decoration: line-through; border: 1px solid rgba(244,63,94,0.28); }
+.card-topic { font-size: 9px; color: #6b7280; max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .poll-pill { font-size: 10px; color: #6b7280; padding-left: 4px; white-space: nowrap; }
 .poll-pill b { color: #9ca3af; font-weight: 400; }
 @media (max-width: 1280px) { .poll-pill { display: none; } }

@@ -59,6 +59,7 @@ the proxy yields a blank grid.
 | `/api/4chan/:board/catalog.json` | Proxy `https://a.4cdn.org/:board/catalog.json` |
 | `/api/4chan/:board/threads.json` | Proxy `https://a.4cdn.org/:board/threads.json` |
 | `/api/4chan/:board/thread/:no.json` | Proxy `https://a.4cdn.org/:board/thread/:no.json` (server-ready; modal UI still preview-only) |
+| `/api/4chan/:board/classify.json` | Worker-only: `jev-1.14` topic+vibe classifier, 1 KV key per board (`classify:v1:{board}`), max 20 uncached threads/call |
 | `/media/4chan/:board/:file` | Stream `https://i.4cdn.org/:board/:file`; forward `Range`; status/headers passthrough incl. `206` |
 | everything else | Static file from `public/`; unknown path → `404` JSON on Node, assets `404` on Worker |
 
@@ -86,8 +87,18 @@ falls back to the cached copy. Per-colo caching plus the client's own
 60s/5m poll cadence keeps upstream load well inside the rules. Expect
 `X-Cache: HIT|MISS|STALE` parity headers on API responses.
 
-**Decision:** no KV/D1 for v1. Cache API is sufficient; revisit only if
-cross-colo consistency ever matters.
+**KV + Classifier (`CLASSIFY_KV`):**
+To stay well inside Cloudflare KV free-tier limits (1,000 writes/day) and
+Worker free-tier subrequests (50 `fetch()`/call):
+- One KV key per board (`classify:v1:{board}`), storing `{ [no]: { topic, conf, vibe, locked, ts } }` (~18 KB/board).
+- `GET /api/4chan/:board/classify.json` processes at most **20** uncached
+  threads per request (concurrency 2, 120 ms spacing) against OpenCode Go
+  `jev-1.14`, returning `{ classified, batchDone, pending }`; frontend drains
+  `pending` in chunks on cold start.
+- KV is written **only when new classifications arrive** (pruning dead IDs in
+  the same write), and each thread locks permanently once `replies >= 2` or
+  `conf >= 0.50` (at most 1 retry for 0–1 reply low-confidence threads).
+- Secret: `OPENCODE_API_KEY` via `wrangler secret put` (never committed).
 
 ## 5. Media proxy
 

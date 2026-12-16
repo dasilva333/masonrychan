@@ -169,6 +169,257 @@ async function proxyMedia(request, board, file) {
   return new Response(upstream.body, { status: upstream.status, headers: out });
 }
 
+// --- jev-1.14 System-1 Topic + Vibe Classifier (1 KV key per board) -------
+const CLASSIFY_ENDPOINT = 'https://opencode.ai/inference/go/systemone/v1/systemone';
+const CLASSIFY_MODEL = 'jev-1.14';
+const CLASSIFY_BATCH_LIMIT = 20; // stays well under CF free 50-subrequest limit
+const CLASSIFY_CONF_FLOOR = 0.30;
+
+const TOPIC_SCHEMAS = {
+  pol: {
+    instructions: 'Classify this 4chan /pol/ thread into the single most specific topic below based on subject, filename, OP text, and sample replies. Do NOT treat demographics-religion as a catch-all: only pick it when race, ethnicity, immigration, or religion is actually the core subject.',
+    criteria: {
+      'ukraine-war': 'Russia-Ukraine war, /uhg/, /chug/, frontlines, Kyiv, Moscow, NATO-Russia war updates.',
+      'geopolitics-foreign': 'Middle East, /pig/, Israel/Iran/Gaza, China/Taiwan, foreign affairs, diplomacy, military/war policy, or non-Ukraine global conflicts.',
+      'econ-markets-work': 'Economy, stocks, inflation, housing, jobs, wages, NEETs, crypto, tariffs, taxes, cost of living, or government spending.',
+      'crime-incidents': 'Breaking crime news, shootings, murders, arrests, trials, police/border incidents, corruption/scandals, public safety.',
+      'culture-media-figures': 'Podcasts, streamers, politicians/celebrities/influencers, /ptg/, elections/campaigns, internet drama, movies/TV/music, media commentary.',
+      'demographics-religion': 'Specifically race, ethnicity, immigration, demographics, religion/theology, or ethnic/national identity.',
+      'tech-science': 'AI, technology, science, medicine/health, longevity, space, computing.',
+      'meta-shitposts': 'Board welcome/rules, pure shitposts, vague bait, reaction memes with no concrete topic.',
+    },
+  },
+  x: {
+    instructions: 'Classify this 4chan /x/ (Paranormal) thread into the single best-matching topic.',
+    criteria: {
+      'occult-esoteric': 'Occultism, magic, numerology, demons, soul cleansing, Law of Assumption (/loa/), succubus/tulpas (/succgen/), rituals, New Age.',
+      'aliens-ufos': 'UFOs, UAPs, NHI, aliens, extraterrestrials, wormholes, ancient astronauts/pyramids.',
+      'conspiracy-psyops': 'Deep-state, false flags, MK-ULTRA, one-world government, /tmw/ predictions, elite conspiracies.',
+      'religion-theology': 'God, Bible, heaven/hell, problem of evil, angels, religious apologetics or scripture debate.',
+      'cryptids-creepy': 'Cryptids, haunted dolls, disturbing/horrific web finds, ghosts, creepy encounters, weird sightings.',
+      'health-fringe': 'Alternative medicine, fringe cures, semen retention (/SRG/), supplements, biohacking.',
+      'schizo-meta': 'Board welcome sticky, incoherent/all-caps rambling, /dgg/, /BENG/, general meta or off-topic bait.',
+    },
+  },
+  t: {
+    instructions: 'Classify this 4chan /t/ (Torrents) thread into the single best-matching category.',
+    criteria: {
+      'nsfw-onlyfans': 'Porn, VR porn, OnlyFans/camgirls, imagesets, cosplay (/CG/), erotica, adult video/photo torrents.',
+      'movies-tv': 'Movies, TV shows, anime/weeb media, DVD/BD ISOs, sports (/csg/), documentaries, comedy/MDE.',
+      'games-roms': 'PC games, romsets, console ISOs, Flash collections, game repacks/patches.',
+      'software-apps': 'Cracked software (Adobe/M0nkrus), OS builds, utilities, productivity/creative apps.',
+      'books-courses': 'Ebooks, Bibliotheca Alexandrina, language learning, online courses, art classes, text archives.',
+      'music-audio': 'Music threads, FLAC/MP3 albums, discographies, audio rips.',
+      'torrent-tech': 'Seeding help, private trackers (/ptg/), seedboxes/hardware, VPNs, magnet etiquette, imageboard archives, board sticky.',
+    },
+  },
+  g: {
+    instructions: 'Classify this 4chan /g/ (Technology) thread into the single best-matching category.',
+    criteria: {
+      'ai-ml-diffusion': 'Local LLMs (/lmg/), Stable Diffusion (/sdg/, /adt/, /DE3/), vibe coding (/vcg/), AI game dev (/aigdg/), AI concepts or models.',
+      'programming-dev': 'C (/chad/), Rust, Python, Advent of Code (/aocg/), compilers, algorithms, coding books, software engineering.',
+      'hardware-devices': 'ThinkPads (/tpg/), laptops, smartphones (/spg/), IEMs/audio (/iemg/), monitors, GPUs/CPUs, homelab hardware.',
+      'linux-os-infra': 'Linux distros, self-hosting, Nostr (/nostr/), Cloudflare, networking, private trackers (/ptg/), FOSS.',
+      'security-privacy': 'Zero-days, exploits, data collection/surveillance, infosec, encryption, account bans/security.',
+      'tech-industry-news': 'Big Tech news, executives (Jensen Huang, Stallman), layoffs, NVIDIA/OpenAI business, tech drama.',
+      'meta-shitposts': 'Tech memes, bait one-liners, station pics, off-topic/gelbooru, board meta or shitposts.',
+    },
+  },
+  default: {
+    instructions: 'Classify this imageboard thread into the single best-matching topic.',
+    criteria: {
+      'news-discussion': 'Current events, industry news, or factual developments.',
+      'question-help': 'Questions, recommendations, guides, or troubleshooting.',
+      'general-hub': 'Recurring general thread or megathread.',
+      'debate-opinion': 'Debate, analysis, or opinion commentary.',
+      'meta-shitposts': 'Board welcome sticky, memes, bait, or off-topic shitposts.',
+    },
+  },
+};
+
+const VIBE_POL = {
+  type: 'choice',
+  instructions: 'Classify the primary function/tone of this /pol/ thread. Choose news-report whenever OP links or screenshots a real news article, poll, or current event—even if OP adds an angry or sarcastic remark.',
+  criteria: {
+    'news-report': 'Sharing a news article, headline, video clip, poll, arrest, or live event update (even with angry commentary).',
+    'debate-question': 'Asking a policy, historical, economic, religious, or ideological question to spark discussion.',
+    'conspiracy-schizo': 'Deep-state, controlled-opposition, psyop, esoteric, or conspiracy framing.',
+    'rant-doom': 'Pure venting, personal/societal doomerism, or hostility with no news report or concrete question.',
+    'shitpost-bait': 'Ironic bait, absurdist humor, meme-posting, or trolling.',
+  },
+};
+
+const VIBE_GENERAL = {
+  type: 'choice',
+  instructions: 'Classify the primary function/tone of this thread.',
+  criteria: {
+    'request-help': 'Asking for recommendations, help, seeders, books, or troubleshooting.',
+    'general-hub': 'Recurring general thread (/lmg/, /ptg/, /sdg/, /SRG/, collection/megathread).',
+    'news-release': 'Sharing breaking news, zero-day, release, or link/magnet drop.',
+    'discussion-rant': 'Opinion, debate, venting, or schizo/conspiracy speculation.',
+    'shitpost-bait': 'Meme, trolling, ironic bait, or reaction image.',
+  },
+};
+
+function stripHtml(s) {
+  return String(s || '')
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&#039;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&gt;/g, '>')
+    .replace(/&lt;/g, '<')
+    .replace(/&amp;/g, '&')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function fastPathClassify(board, t) {
+  if (t.sticky) {
+    if (board === 'x') return { topic: 'schizo-meta', conf: 1, vibe: 'general-hub' };
+    if (board === 't') return { topic: 'torrent-tech', conf: 1, vibe: 'general-hub' };
+    return { topic: 'meta-shitposts', conf: 1, vibe: board === 'pol' ? 'debate-question' : 'general-hub' };
+  }
+  if (board === 'pol') {
+    const hay = `${t.sub || ''} ${t.filename || ''} ${stripHtml(t.com || '')}`;
+    if (/\/(uhg|chug|ruhg)\/|ukraine\s+happening|comfy\s+happening\s+in\s+ukraine/i.test(hay)) {
+      return { topic: 'ukraine-war', conf: 1, vibe: 'news-report' };
+    }
+  }
+  return null;
+}
+
+function buildClassifyState(board, t) {
+  const parts = [`[BOARD] /${board}/`];
+  if (t.sub) parts.push(`[SUBJECT] ${stripHtml(t.sub)}`);
+  if (t.filename) parts.push(`[FILENAME] ${t.filename}${t.ext || ''}`);
+  const com = stripHtml(t.com || '');
+  if (com) parts.push(`[OP] ${com.slice(0, 500)}`);
+  const replies = (t.last_replies || [])
+    .slice(0, 3)
+    .map(r => stripHtml(r.com || '').slice(0, 160))
+    .filter(Boolean);
+  if (replies.length) {
+    parts.push(`[SAMPLE_REPLIES]\n${replies.map((r, i) => `${i + 1}. ${r}`).join('\n')}`);
+  }
+  return parts.join('\n');
+}
+
+async function classifyThreadJev(board, t, apiKey) {
+  const topicSchema = TOPIC_SCHEMAS[board] || TOPIC_SCHEMAS.default;
+  const vibeSchema = board === 'pol' ? VIBE_POL : VIBE_GENERAL;
+  const state = buildClassifyState(board, t);
+  const res = await fetch(CLASSIFY_ENDPOINT, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+      'x-opencode-session': `masonrychan-classify-${board}`,
+    },
+    body: JSON.stringify({
+      model: CLASSIFY_MODEL,
+      state,
+      questions: {
+        topic: { type: 'choice', ...topicSchema },
+        vibe: vibeSchema,
+      },
+    }),
+  });
+  if (!res.ok) return null;
+  const json = await res.json();
+  const top = json.answers?.topic || {};
+  const vib = json.answers?.vibe || {};
+  const conf = typeof top.confidence === 'number' ? +top.confidence.toFixed(3) : 0;
+  const topic = (top.choice && conf >= CLASSIFY_CONF_FLOOR) ? top.choice : 'other';
+  return {
+    topic,
+    conf,
+    vibe: vib.choice || '',
+  };
+}
+
+async function handleClassify(request, url, board, env) {
+  if (!env.CLASSIFY_KV) {
+    return jsonResponse(200, { board, classified: {}, pending: 0, note: 'kv_not_bound' }, { 'Cache-Control': 'no-store' });
+  }
+  // Reuse the 10s-cached catalog proxy so we never double-hit a.4cdn.org.
+  const catReq = new Request(new URL(`/api/4chan/${board}/catalog.json`, url.origin), { method: 'GET' });
+  const catRes = await proxyApi(catReq, 'catalog', board);
+  if (!catRes.ok) {
+    return jsonResponse(catRes.status, { board, error: 'catalog_unavailable', classified: {}, pending: 0 }, { 'Cache-Control': 'no-store' });
+  }
+  const pages = await catRes.json();
+  const threads = [];
+  for (const pg of pages) for (const t of pg.threads || []) threads.push(t);
+  const liveIds = new Set(threads.map(t => String(t.no)));
+
+  const kvKey = `classify:v1:${board}`;
+  const stored = (await env.CLASSIFY_KV.get(kvKey, 'json').catch(() => null)) || {};
+  const map = {};
+  // Prune dead threads in memory; written back only when new entries arrive (saves KV writes).
+  for (const [id, entry] of Object.entries(stored)) {
+    if (liveIds.has(id) && entry && entry.topic) map[id] = entry;
+  }
+
+  let dirty = false;
+  const toQuery = [];
+  for (const t of threads) {
+    const id = String(t.no);
+    const existing = map[id];
+    const replies = t.replies || 0;
+    if (existing) {
+      if (existing.locked) continue;
+      if (replies < 2) continue; // wait for >=2 replies before 1-time retry
+    }
+    const fp = fastPathClassify(board, t);
+    if (fp) {
+      map[id] = { topic: fp.topic, conf: fp.conf, vibe: fp.vibe, locked: true, ts: Date.now() };
+      dirty = true;
+      continue;
+    }
+    toQuery.push({ t, hadExisting: Boolean(existing) });
+  }
+
+  const batch = env.OPENCODE_API_KEY ? toQuery.slice(0, CLASSIFY_BATCH_LIMIT) : [];
+  const pending = Math.max(0, toQuery.length - batch.length);
+
+  if (batch.length > 0) {
+    let cursor = 0;
+    const workers = Math.min(2, batch.length);
+    await Promise.all(Array.from({ length: workers }, async () => {
+      while (true) {
+        const idx = cursor++;
+        if (idx >= batch.length) break;
+        const { t, hadExisting } = batch[idx];
+        const out = await classifyThreadJev(board, t, env.OPENCODE_API_KEY).catch(() => null);
+        if (out) {
+          map[String(t.no)] = {
+            topic: out.topic,
+            conf: out.conf,
+            vibe: out.vibe,
+            locked: (t.replies || 0) >= 2 || out.conf >= 0.50 || hadExisting,
+            ts: Date.now(),
+          };
+          dirty = true;
+        }
+        if (cursor < batch.length) await new Promise(r => setTimeout(r, 120));
+      }
+    }));
+  }
+
+  if (dirty) {
+    await env.CLASSIFY_KV.put(kvKey, JSON.stringify(map)).catch(() => {});
+  }
+
+  return jsonResponse(200, {
+    board,
+    total: threads.length,
+    classified: map,
+    batchDone: batch.length,
+    pending,
+  }, { 'Cache-Control': 'no-store' });
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -180,6 +431,9 @@ export default {
 
     let m = p.match(/^\/api\/4chan\/([a-z0-9]+)\/catalog\.json$/i);
     if (m) return proxyApi(request, 'catalog', m[1].toLowerCase());
+
+    m = p.match(/^\/api\/4chan\/([a-z0-9]+)\/classify\.json$/i);
+    if (m) return handleClassify(request, url, m[1].toLowerCase(), env);
 
     m = p.match(/^\/api\/4chan\/([a-z0-9]+)\/threads\.json$/i);
     if (m) return proxyApi(request, 'threads', m[1].toLowerCase());

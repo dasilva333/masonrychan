@@ -160,16 +160,27 @@ createApp({
       sort: prefs.sort || 'bump', timeWindow: null, searchQuery: '',
       density: prefs.density || 'ultra', searchOpen: false,
       showSeen: prefs.showSeen !== false,
+      mutedTopics: Array.isArray(prefs.mutedTopics) ? prefs.mutedTopics.slice() : [],
     });
     const showBoards = ref(false);
+    const showTopics = ref(false);
     const showHistory = ref(false);
+    const classifications = reactive({}); // `${board}:${no}` -> { topic, conf, vibe }
+    const classifyPending = ref(0);
+    let bootEpoch = 0;
     const history = ref(loadHistory());
     const selected = ref(null);    // thread for drawer
     const gridTick = ref(0);
     function bumpGridTick() { gridTick.value += 1; }
 
     function persistPrefs() {
-      savePrefs({ pollMode: POLL_MODES[pollModeIdx.value].id, sort: state.sort, density: state.density, showSeen: state.showSeen });
+      savePrefs({
+        pollMode: POLL_MODES[pollModeIdx.value].id,
+        sort: state.sort,
+        density: state.density,
+        showSeen: state.showSeen,
+        mutedTopics: state.mutedTopics,
+      });
     }
 
     function recordHistory(t) {
@@ -218,6 +229,24 @@ createApp({
       return new Set(history.value.map(h => `${h.board}:${h.no}`));
     });
 
+    function clsOf(t) { return t ? classifications[`${threadBoard(t, board.value)}:${t.no}`] || null : null; }
+
+    const topicCounts = computed(() => {
+      void gridTick.value;
+      const counts = {};
+      for (const t of threads.value) {
+        const c = clsOf(t);
+        if (c && c.topic) counts[c.topic] = (counts[c.topic] || 0) + 1;
+      }
+      // Also surface muted slugs even if count dropped to 0 on a board switch
+      for (const m of state.mutedTopics) {
+        if (!(m in counts)) counts[m] = 0;
+      }
+      return Object.entries(counts)
+        .map(([slug, count]) => ({ slug, count, muted: state.mutedTopics.includes(slug) }))
+        .sort((a, b) => b.count - a.count || a.slug.localeCompare(b.slug));
+    });
+
     const filtered = computed(() => {
       void gridTick.value;
       const n = now.value || Math.floor(Date.now() / 1000);
@@ -226,6 +255,8 @@ createApp({
       let list = threads.value.filter(t => {
         const tb = threadBoard(t, board.value);
         if (!state.showSeen && seenSet.value.has(`${tb}:${t.no}`)) return false;
+        const c = classifications[`${tb}:${t.no}`];
+        if (c && state.mutedTopics.length && state.mutedTopics.includes(c.topic)) return false;
         if (win && (n - t.last_modified) > win) return false;
         if (q && !(`${tb} ${t.no} ${t.sub || ''} ${t.com || ''}`.toLowerCase().includes(q))) return false;
         return true;
@@ -244,7 +275,7 @@ createApp({
       });
       return list;
     });
-    const filterActive = computed(() => !!(state.timeWindow || state.searchQuery.trim() || !state.showSeen));
+    const filterActive = computed(() => !!(state.timeWindow || state.searchQuery.trim() || !state.showSeen || state.mutedTopics.length));
     function isSeen(t) { return seenSet.value.has(`${threadBoard(t, board.value)}:${t.no}`); }
 
     async function fetchJson(url) {
@@ -285,10 +316,33 @@ createApp({
       return s.join(',');
     }
 
+    async function loadBoardClassifications(b, epoch) {
+      let loops = 0;
+      while (epoch === bootEpoch && loops < 15) {
+        loops++;
+        let res;
+        try {
+          res = await fetchJson(`/api/4chan/${b}/classify.json`);
+        } catch (e) { break; }
+        if (epoch !== bootEpoch) break;
+        const map = res && res.classified;
+        if (map && typeof map === 'object') {
+          for (const [no, entry] of Object.entries(map)) {
+            classifications[`${b}:${no}`] = entry;
+          }
+          bumpGridTick();
+        }
+        const pend = Number(res && res.pending) || 0;
+        classifyPending.value = pend;
+        if (pend <= 0 || !res.batchDone) break;
+      }
+    }
+
     async function pollOnce() {
+      const epoch = bootEpoch;
       const active = boards.value.slice();
       const errs = [];
-      let changed = false;
+      const refreshed = [];
       await Promise.all(active.map(async (b) => {
         try {
           const pages = await fetchJson(`/api/4chan/${b}/threads.json`);
@@ -296,11 +350,14 @@ createApp({
           if (stamp !== boardStamps[b]) {
             boardStamps[b] = stamp;
             await loadBoardCatalog(b);
-            changed = true;
+            refreshed.push(b);
           }
         } catch (e) { errs.push(`/${b}/: ${e.message}`); }
       }));
-      if (changed) rebuildThreads();
+      if (refreshed.length) {
+        rebuildThreads();
+        for (const b of refreshed) void loadBoardClassifications(b, epoch);
+      }
       error.value = errs.length ? 'poll failed: ' + errs.join('; ') : '';
     }
 
@@ -323,10 +380,12 @@ createApp({
     }
 
     async function boot() {
+      const epoch = ++bootEpoch;
       stopPolling();
       loading.value = true; error.value = '';
-      selected.value = null; showBoards.value = false; showHistory.value = false;
+      selected.value = null; showBoards.value = false; showTopics.value = false; showHistory.value = false;
       state.timeWindow = null; state.searchQuery = ''; state.searchOpen = false;
+      classifyPending.value = 0;
       const canonical = `/4chan/${boardSlug.value}`;
       if (location.pathname !== canonical) history.replaceState({}, '', canonical);
       for (const k of Object.keys(boardCatalogs)) delete boardCatalogs[k];
@@ -344,6 +403,7 @@ createApp({
       error.value = errs.length ? errs.join('; ') : '';
       loading.value = false;
       startPolling();
+      for (const b of active) void loadBoardClassifications(b, epoch);
     }
 
     function switchBoard(code) {
@@ -368,7 +428,14 @@ createApp({
     }
     function clearSearch() { state.searchQuery = ''; }
     function toggleSeen() { state.showSeen = !state.showSeen; persistPrefs(); }
-    function resetFilters() { state.timeWindow = null; state.searchQuery = ''; state.showSeen = true; persistPrefs(); }
+    function toggleMuteTopic(slug) {
+      const idx = state.mutedTopics.indexOf(slug);
+      if (idx >= 0) state.mutedTopics.splice(idx, 1);
+      else state.mutedTopics.push(slug);
+      persistPrefs();
+    }
+    function clearMutedTopics() { state.mutedTopics = []; persistPrefs(); }
+    function resetFilters() { state.timeWindow = null; state.searchQuery = ''; state.showSeen = true; state.mutedTopics = []; persistPrefs(); }
     function setSort(s) { state.sort = s; persistPrefs(); }
     function toggleDensity() { state.density = state.density === 'ultra' ? 'hyper' : 'ultra'; persistPrefs(); }
     function openThread(t) {
@@ -437,7 +504,7 @@ createApp({
     function onKey(e) {
       const input = document.getElementById('searchInput');
       const typing = document.activeElement === input;
-      if (e.key === 'Escape') { closeThread(); showBoards.value = false; showHistory.value = false; }
+      if (e.key === 'Escape') { closeThread(); showBoards.value = false; showTopics.value = false; showHistory.value = false; }
       else if (selected.value && !typing && e.key === 'ArrowLeft') { e.preventDefault(); stepThread(-1); }
       else if (selected.value && !typing && e.key === 'ArrowRight') { e.preventDefault(); stepThread(1); }
       else if (e.key === '/' && !typing) { e.preventDefault(); if (!state.searchOpen) toggleSearch(); }
@@ -445,6 +512,7 @@ createApp({
     }
     function onDocClick() {
       showBoards.value = false;
+      showTopics.value = false;
     }
     function onPopClick(e) { e.stopPropagation(); }
     function openHistory(h) {
@@ -474,13 +542,14 @@ createApp({
 
     return {
       board, boards, boardSlug, isMultiBoard, boardObj, BOARDS, threads, now, loading, error, pollMode, pollLeft, stats,
-      state, filtered, filterActive, showBoards, selected,
+      state, filtered, filterActive, showBoards, showTopics, topicCounts, classifyPending, clsOf, selected,
       fmtBytes, threadBoard: (t) => threadBoard(t, board.value),
       thumbUrl: (t) => thumbUrl(board.value, t), fullUrl: (t) => fullUrl(board.value, t),
       threadUrl: (t) => threadUrl(board.value, t),
       isVideo, isHot, vel, age, bumpAge, replyAge,
       switchBoard, toggleWindow, toggleSearch, clearSearch, resetFilters,
       setSort, toggleDensity, openThread, closeThread, cyclePollMode, toggleSeen, isSeen,
+      toggleMuteTopic, clearMutedTopics,
       hasPrev, hasNext, stepThread, headlineOf,
       onModalTouchStart, onModalTouchEnd, onModalTouchCancel,
       showHistory, history, toggleHistory, openHistory, clearHistory, historyAgo, onPopClick,
@@ -553,6 +622,25 @@ createApp({
         <button class="icon-btn" :class="{active: state.density==='hyper'}" :data-tip="state.density==='hyper' ? 'Ultra-Dense Grid' : 'Hyper-Dense Grid'" @click="toggleDensity()" aria-label="Toggle Grid Density">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="4" height="4"/><rect x="10" y="3" width="4" height="4"/><rect x="17" y="3" width="4" height="4"/><rect x="3" y="10" width="4" height="4"/><rect x="10" y="10" width="4" height="4"/><rect x="17" y="10" width="4" height="4"/><rect x="3" y="17" width="4" height="4"/><rect x="10" y="17" width="4" height="4"/><rect x="17" y="17" width="4" height="4"/></svg>
         </button>
+        <div style="position:relative">
+          <button class="icon-btn topic-toggle" :class="{active: showTopics, off: state.mutedTopics.length > 0}" :data-tip="state.mutedTopics.length ? 'Topics (' + state.mutedTopics.length + ' muted)' : 'Mute Topics'" aria-label="Mute Topics" @click.stop="showTopics = !showTopics; showBoards = false">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+          </button>
+          <div v-if="showTopics" class="popover topics-pop" @click.stop>
+            <div class="popover-head font-mono-num">
+              <span>Mute Topics</span>
+              <span>{{ classifyPending ? 'tagging…' : 'jev-1.14' }}</span>
+            </div>
+            <div v-if="!topicCounts.length" class="empty-note" style="padding:6px 8px">classifying…</div>
+            <button v-for="tc in topicCounts" :key="tc.slug" class="board-opt" :class="{muted: tc.muted}" @click="toggleMuteTopic(tc.slug)">
+              <span class="font-mono-num">{{ tc.slug }}</span>
+              <span class="font-mono-num" style="color:#6b7280">{{ tc.muted ? 'muted' : tc.count }}</span>
+            </button>
+            <div v-if="state.mutedTopics.length" class="drawer-foot" style="padding:4px 8px">
+              <button class="reset-btn" @click="clearMutedTopics">Unmute all</button>
+            </div>
+          </div>
+        </div>
         <button class="icon-btn seen-toggle" :class="{off: !state.showSeen}" :data-tip="state.showSeen ? 'Hide Seen' : 'Show Seen'" :aria-label="state.showSeen ? 'Hide Seen' : 'Show Seen'" @click="toggleSeen()">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/><line v-if="!state.showSeen" x1="4" y1="4" x2="20" y2="20" stroke-width="2.5"/></svg>
         </button>
@@ -564,7 +652,7 @@ createApp({
 
     <div v-if="filterActive" class="filter-strip font-mono-num">
       <div><span class="lab">FILTER:</span>
-        <span class="filter-chip">{{ [state.timeWindow ? 'Active ≤ '+state.timeWindow : '', state.searchQuery.trim() ? '"' + state.searchQuery.trim() + '"' : '', !state.showSeen ? 'Hide Seen' : ''].filter(Boolean).join(' + ') }}</span>
+        <span class="filter-chip">{{ [state.timeWindow ? 'Active ≤ '+state.timeWindow : '', state.searchQuery.trim() ? '"' + state.searchQuery.trim() + '"' : '', !state.showSeen ? 'Hide Seen' : '', state.mutedTopics.length ? 'Muted: ' + state.mutedTopics.join(', ') : ''].filter(Boolean).join(' + ') }}</span>
         <span class="filter-count">Showing {{filtered.length}} / {{threads.length}} threads</span>
       </div>
       <button class="reset-btn" @click="resetFilters">Reset</button>
@@ -610,6 +698,7 @@ createApp({
           <div class="l">
             <span><span class="lab">R:</span>{{t.replies}}</span>
             <span><span class="lab">I:</span>{{t.images}}</span>
+            <span v-if="clsOf(t)" class="card-topic" :title="clsOf(t).vibe ? clsOf(t).vibe + ' (' + clsOf(t).conf + ')' : ''">{{clsOf(t).topic}}</span>
           </div>
           <span class="v" :class="{hot: isHot(t)}">{{vel(t)}}/m</span>
         </div>

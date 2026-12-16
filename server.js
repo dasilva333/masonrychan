@@ -145,6 +145,8 @@ const server = http.createServer(async (req, res) => {
     // API proxy
     let m = p.match(/^\/api\/4chan\/([a-z0-9]+)\/catalog\.json$/i);
     if (m) return proxy(res, 'catalog', m[1].toLowerCase());
+    m = p.match(/^\/api\/4chan\/([a-z0-9]+)\/classify\.json$/i);
+    if (m) return sendJson(res, 200, { board: m[1].toLowerCase(), classified: {}, pending: 0, note: 'worker_only' });
     m = p.match(/^\/api\/4chan\/([a-z0-9]+)\/threads\.json$/i);
     if (m) return proxy(res, 'threads', m[1].toLowerCase());
     m = p.match(/^\/api\/4chan\/([a-z0-9]+)\/thread\/(\d+)\.json$/i);

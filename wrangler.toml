@@ -12,3 +12,7 @@ binding = "ASSETS"
 # API/media, the root redirect, index and board shells are owned by
 # worker.js; other paths (style.css, app.js) are served from public/.
 run_worker_first = ["/api/*", "/media/*", "/", "/index.html", "/4chan/*"]
+
+[[kv_namespaces]]
+binding = "CLASSIFY_KV"
+id = "e60488c4f37043e4ae997303648ce776"
