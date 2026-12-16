@@ -13,19 +13,30 @@
 (e.g., Ukraine war generals `/uhg/`, `/chug/`) can be muted out of the grid
 with one click.
 
-### Proposed Taxonomy (8 buckets + fallback)
+### Validated `/pol/` Taxonomy (8 topics + 5 vibes, tested on 201 live threads)
 
-| Slug | Label | Examples |
-| :--- | :--- | :--- |
-| `ukraine-war` | Russia / Ukraine Conflict | `/uhg/`, `/chug/`, frontline updates, Day N generals |
-| `geopolitics-mideast` | Middle East & Geopolitics | Regional conflicts, diplomacy, maps, foreign power threads |
-| `econ-markets-work` | Economy, Markets & Work | Stock charts, inflation, supply/demand, NEET vs. wages |
-| `crime-incidents` | Crime, Justice & Incidents | Shootings, arrests, court cases, police/border incidents |
-| `culture-media-figures` | Culture War, Figures & Media | Podcasts, streamers, public figures, internet drama |
-| `demographics-ideology` | Demographics, Identity & Ideology | Immigration, race/national identity, political factions |
-| `tech-futurism` | Tech, Longevity & Futurism | AI, singularity, life extension, speculative science |
-| `meta-shitposts` | Board Meta, Shitposts & Bait | Welcome stickies, reaction-meme bait, off-topic |
-| `other` | Unclassified / Other | Confidence-floor fallback — never silently drop threads |
+Empirically tuned with `jev-1.14` (201/201 OK in ~6.9s, `p50 ~173ms`,
+0 disagreements with regex fast-path). A generic `politics-gov` bucket was
+tested and intentionally dropped — it acted as a tautological catch-all on
+`/pol/`, whereas removing it scattered those threads cleanly into their
+specific topics:
+
+| Slug | Label | Share (201-thread test) | Examples |
+| :--- | :--- | ---: | :--- |
+| `demographics-religion` | Demographics, Race & Religion | 28.9% | Race, ethnicity, immigration, theology, identity debates |
+| `meta-shitposts` | Board Meta, Shitposts & Bait | 16.9% | Stickies, vague 1-liner bait, reaction memes |
+| `culture-media-figures` | Culture, Figures & Elections | 15.9% | `/ptg/` Trump general, elections, podcasts, influencers, media |
+| `crime-incidents` | Crime, Justice & Incidents | 13.9% | Shootings, arrests, trials, police/border incidents |
+| `geopolitics-foreign` | Geopolitics & Foreign Policy | 7.0% | Middle East (`/pig/`), China/Taiwan, Congress/military policy |
+| `econ-markets-work` | Economy, Markets & Work | 7.0% | Stocks, inflation, housing, jobs, NEETs, taxes |
+| `tech-science` | Tech, Health & Science | 7.0% | AI, science, medicine, longevity, space, computing |
+| `ukraine-war` | Russia / Ukraine Conflict | 3.5% | `/uhg/`, `/chug/`, frontlines, Kyiv, Moscow |
+| `other` | Unclassified / Other | *(floor)* | Confidence `< 0.30` fallback — never silently drop threads |
+
+**Second head (`vibe`, evaluated in the same single `jev-1.14` call):**
+`rant-doom` (31.3%) · `shitpost-bait` (22.9%) · `news-report` (19.9%) ·
+`debate-question` (12.9%) · `conspiracy-schizo` (12.9%). Framing `vibe` by
+post function kept news-sharing threads out of `rant-doom`.
 
 ### Two-Tier Classification Pipeline
 
@@ -39,27 +50,45 @@ with one click.
      - **Model:** `jev-1.14` (free on OpenCode Go)
      - **Auth:** `Authorization: Bearer <OPENCODE_API_KEY>`
      - **Body:** `{ model: 'jev-1.14', state, questions }` using `type: 'choice'`
-       with `criteria` for each category slug + a confidence floor (e.g. `0.30`
-       → below floor maps to `other`).
+       for both `topic` and `vibe` heads + a `0.30` confidence floor on
+       `topic` (below floor maps to `other`).
    - **Required `state` fields:**
-     - `sub` (subject)
-     - `filename + ext` (critical — news slugs/dates often live here when
-       `sub` and `com` are empty, e.g. `240714-Thomas-Matthew-Crooks-...jpg`)
-     - `com` (HTML-stripped OP comment, truncated ~400 chars)
+     - `[BOARD]` (e.g. `/pol/`)
+     - `[SUBJECT]` (`sub`)
+     - `[FILENAME]` (`filename + ext` — critical when `sub`/`com` are sparse)
+     - `[OP]` (HTML-stripped `com`, truncated ~500 chars)
+     - `[SAMPLE_REPLIES]` (first 3 `last_replies[]` stripped, ~160 chars each)
 
 ### Caching & UI
 
 - **Cache by `{board}:{no}` in Cloudflare KV:** OP `sub`, `com`, and
-  `filename` never change after creation. A board refresh only classifies
-  **brand-new** threads (a handful per minute), never re-running all 200.
-- **UI:** Minimal mute/filter chips (e.g. in a compact popover or filter strip);
-  muted slugs persisted in `localStorage` alongside `cm:prefs:v1`.
+  `filename` never change after creation. When `replies >= 2` (or
+  `topicConf >= 0.50`), lock permanently; if cached at `0–1` replies with
+  `< 0.50` confidence, allow one re-classification once `replies >= 2`.
+- **UI:** Minimal mute/filter chips (e.g. in a compact popover or filter strip)
+  + optional `vibe` badge; muted slugs persisted in `localStorage` (`cm:prefs:v1`).
 
-### Ad-Hoc Testing Needed Before Integration
+### Validated `/x/`, `/t/`, `/g/` Taxonomies (452 live threads, 100% OK)
 
-- Sample 50 live `/pol/` OPs into `jev-1.14` with `sub + filename + com` and
-  tune `criteria` descriptions + confidence floor so meme-template threads
-  aren't misclassified by joke titles.
+Tested on the remaining rollup boards (`p50 ~173–199 ms`, `< 0.30` fallback
+rate ~0.7%–3.3%):
+
+- **`/x/` (151 threads):** `occult-esoteric` (36.4%) · `religion-theology`
+  (18.5%) · `conspiracy-psyops` (15.9%) · `schizo-meta` (9.9%) ·
+  `cryptids-creepy` (7.9%) · `aliens-ufos` (7.9%) · `health-fringe` (3.3%)
+- **`/t/` (150 threads):** `movies-tv` (31.3%) · `nsfw-onlyfans` (30.0%) ·
+  `books-courses` (12.0%) · `torrent-tech` (11.3%) · `games-roms` (7.3%) ·
+  `music-audio` (6.0%) · `software-apps` (2.0%)
+- **`/g/` (151 threads):** `ai-ml-diffusion` (25.8%) · `meta-shitposts`
+  (25.2%) · `tech-industry-news` (13.2%) · `linux-os-infra` (9.9%) ·
+  `hardware-devices` (9.9%) · `programming-dev` (7.9%) · `security-privacy`
+  (7.9%)
+
+**Production rate-limit finding (2026-12-15):** firing ~450 requests back-to-back
+at concurrency 6 tripped OpenCode Go **HTTP 429** after ~165 requests. At
+concurrency 2 with 180 ms spacing + exponential 429 backoff, all 452 threads
+completed cleanly. The Worker **must** enforce a small cold-miss concurrency
+cap + KV caching so `/4chan/pol+x+t+g` cold loads never burst into 429s.
 
 ---
 
