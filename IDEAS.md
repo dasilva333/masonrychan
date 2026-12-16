@@ -115,31 +115,26 @@ fact-checking cropped screenshots, or summarizing 200-reply threads.
 | **⚖ Steelman / Both Sides** | Strip slurs/shitposting to lay out the strongest real-world argument for and against OP's thesis | Optional | `sub`, `com`, `filename`, top replies |
 | **🔎 Source Hunter** | Track down the original tweet, news article, study, or full video clip behind uncredited media | Yes | OP image + `filename + ext`, `sub`, `com` |
 
-### Upstream Wire Spec (Verified in Experiment B on OpenRouter)
+### Upstream Wire Spec (Verified in Experiment B3 — $0 OpenRouter, 2.5s–9.4s)
 
 - **Important finding (2026-12-15):** OpenCode Go's `/zen/go/v1/messages`
-  (`tools: [{ type: 'web_search_20260209', name: 'web_search' }]`) does **not**
-  execute server-side web search (0/3 benchmarks ran search; Fact Checker
-  hallucinated `"Fake or Edited"` on real Dec 2026 posts).
-- **Verified working stack:** **OpenRouter** (`openrouter.ai/api/v1/chat/completions`)
-  with `deepseek/deepseek-v4-flash` and `tools: [{ type: 'openrouter:web_search' }]`
-  — supports both **multimodal `image_url`** and **live `openrouter:web_search`**
-  in one single call (`7.7s–17.2s`, 5 live `url_citation` annotations per call):
-  - **Endpoint:** `POST https://openrouter.ai/api/v1/chat/completions`
-  - **Headers:** `Authorization: Bearer <OPENROUTER_API_KEY>`, `Content-Type: application/json`, `HTTP-Referer`, `X-Title`
-  - **Body:**
-    ```json
-    {
-      "model": "deepseek/deepseek-v4-flash",
-      "messages": [
-        { "role": "system", "content": "..." },
-        { "role": "user", "content": "..." }
-      ],
-      "tools": [{ "type": "openrouter:web_search" }]
-    }
-    ```
-  - **Response parsing:** `choices[0].message.content` + `choices[0].message.annotations[]` (`type === 'url_citation'`).
-  - *(Note: Idea 1's topic/vibe classifier still uses `jev-1.14` on OpenCode Go `/inference/go/systemone/v1/systemone`.)*
+  ignores Anthropic's server-side `type: 'web_search_20260209'` tool
+  (0/3 runs executed search). However, standard Anthropic **`tool_use` +
+  `tool_result`** works reliably on OpenCode Go, and **`deepseek-v4.1-flash-fast`**
+  with `thinking: { type: 'disabled' }` is both **multimodal** and fast.
+- **Winning Architecture (Experiment B3):** Bounded **max 5-step agentic loop**
+  between OpenCode Go (`deepseek-v4.1-flash-fast`) and **`mcp.exa.ai`**
+  (`web_search_exa`, zero API key):
+  - **LLM Endpoint:** `POST https://opencode.ai/zen/go/v1/messages`
+  - **Model:** `deepseek-v4.1-flash-fast` with `"thinking": { "type": "disabled" }`
+  - **Headers:** `x-api-key: <OPENCODE_API_KEY>`, `anthropic-version: 2023-06-01`, `x-opencode-session`, `Content-Type: application/json`
+  - **Tool:** Custom `web_search` (`input_schema: { query, num_results }`)
+    executed via `POST https://mcp.exa.ai/mcp?tools=web_search_exa` (~250–560 ms/search).
+  - **Measured benchmarks (all 3 passed in 17s total):**
+    - `#547843572` (AfD): **9.4s** (3 steps, 4 searches) — caught Dec 8, 2026 Saxony-Anhalt vote + Elbit/Mohring context
+    - `#547843942` (Crooks filename): **4.7s** (3 steps, 4 searches) — caught Dec 14, 2026 Judicial Watch 423-page release
+    - `#547842426` (Trump `IMG_9192.jpg`): **2.5s** (2 steps, 2 searches) — read image + returned `Verified Real Post (With Context)` + Nov 30 Kudlow op-ed + CNBC poll
+  - *(OpenRouter `openrouter:web_search` also works 3/3 in 7.7s–17.2s as an optional fallback, but OpenCode Go + Exa keeps LLM spend on the flat OpenCode Go plan.)*
 
 ### Caching & UI
 
